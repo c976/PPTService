@@ -217,13 +217,13 @@ namespace PPTServiceUltra
 		/// 与全局置顶模式的表现一致。仅在模式真正变化时设一次，不每 tick 抢焦点。
 		/// debug 模拟放映没有真实 PPT 窗口，跳过。
 		/// </summary>
-		private static void ApplyFocusForMode(Mode mode)
+		private static void ApplyFocusForMode(Mode mode, bool force = false)
 		{
 			if (DebugMode.IsEnabled || _toolbarWindow == null)
 			{
 				return;
 			}
-			if (_lastFocusMode == mode)
+			if (_lastFocusMode == mode && !force)
 			{
 				return;
 			}
@@ -268,6 +268,55 @@ namespace PPTServiceUltra
 			catch (Exception)
 			{
 				// 焦点设置失败不影响批注本身。
+			}
+		}
+
+		/// <summary>
+		/// 打开/关闭缩略图面板时，MainWindow 原本会把焦点还给 PPT；自实现笔/橡皮模式下
+		/// 必须把焦点拉回工具栏，否则 PPT 前台时会把缩略图上的上下滑动识别成原生翻页。
+		/// </summary>
+		public static void RestoreFocusForSelfAnnotation()
+		{
+			if (!UserConfigManager.Load().UseSelfAnnotation || CurrentMode == Mode.Mouse)
+			{
+				return;
+			}
+			ApplyFocusForMode(CurrentMode, true);
+		}
+
+		/// <summary>
+		/// 缩略图面板/板中板等工具面板打开期间，工具栏自己持有焦点，
+		/// 与当前批注模式无关；否则 PPT 前台会把面板上的滑动当成原生翻页。
+		/// </summary>
+		public static void KeepToolbarFocus()
+		{
+			if (DebugMode.IsEnabled || _toolbarWindow == null)
+			{
+				return;
+			}
+			try
+			{
+				IntPtr hwnd = new WindowInteropHelper(_toolbarWindow).Handle;
+				if (hwnd != IntPtr.Zero)
+				{
+					WindowsApi.SetForegroundWindow(hwnd);
+				}
+				System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+				{
+					try
+					{
+						_toolbarWindow.Focus();
+						System.Windows.Input.Keyboard.Focus(_toolbarWindow);
+					}
+					catch
+					{
+						// 焦点设置失败不影响面板显示。
+					}
+				}));
+			}
+			catch (Exception)
+			{
+				// 焦点设置失败不影响面板显示。
 			}
 		}
 

@@ -149,6 +149,13 @@ namespace PPTServiceUltra
 		{
 			get
 			{
+				// 真值源优先：自实现批注的笔/橡皮模式下，UI CheckBox 可能还没同步，
+				// 但滑动已经会被 Gesture 识别成翻页，必须直接停掉鼠标轨迹/手势。
+				if (UserConfigManager.Load().UseSelfAnnotation &&
+					AnnotationController.CurrentMode != AnnotationController.Mode.Mouse)
+				{
+					return true;
+				}
 				if (RubberCheckBox.IsChecked != true && InnerBoardCheckBox.IsChecked != true)
 				{
 					return SelectCheckBox.IsChecked == false;

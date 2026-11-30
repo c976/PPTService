@@ -113,6 +113,20 @@ namespace PPTServiceUltra
 			return gone;
 		}
 
+		/// <summary>
+		/// 任何观测到放映的通道（正常 ROT / 窗口态）结束时都记录一次边沿，
+		/// 供自动模式切回 COM；旧的只有 count<=0 一条路径，ROT 空壳/窗口态会漏掉。
+		/// </summary>
+		private void MarkShowWindowGoneIfNeeded()
+		{
+			if (!_hadShowWindow)
+			{
+				return;
+			}
+			_showWindowGone = true;
+			_hadShowWindow = false;
+		}
+
 		public string PptFilePath
 		{
 			get { return _pptFilePath; }
@@ -237,6 +251,7 @@ namespace PPTServiceUltra
 			IntPtr wpsShowHwnd = ProcessHelper.FindWpsSlideShowWindow();
 			if (_windowOnlyShowing && wpsShowHwnd == IntPtr.Zero)
 			{
+				MarkShowWindowGoneIfNeeded();
 				RaiseShowEndIfNeeded();
 				_windowOnlyShowing = false;
 				_hwnd = IntPtr.Zero;
@@ -244,6 +259,11 @@ namespace PPTServiceUltra
 
 			if (_app == null || _needRebind)
 			{
+				if (_app == null && wpsShowHwnd == IntPtr.Zero && _isShowing)
+				{
+					MarkShowWindowGoneIfNeeded();
+					RaiseShowEndIfNeeded();
+				}
 				TryBindBestApplication();
 				if (_app == null && TryWindowOnlyFallback(wpsShowHwnd))
 				{
@@ -258,6 +278,7 @@ namespace PPTServiceUltra
 			{
 				if (active == null || !AreSameComObject(active, _presentation))
 				{
+					MarkShowWindowGoneIfNeeded();
 					RaiseShowEndIfNeeded();
 					ReleaseBinding(false);
 					_needRebind = true;
@@ -280,12 +301,7 @@ namespace PPTServiceUltra
 				{
 					return;
 				}
-				// 放映窗口消失：若之前观测到过窗口，记录一次边沿供调度层回切 COM。
-				if (_hadShowWindow)
-				{
-					_showWindowGone = true;
-					_hadShowWindow = false;
-				}
+				MarkShowWindowGoneIfNeeded();
 				RaiseShowEndIfNeeded();
 				_slideShowWindow = SafeReplace(_slideShowWindow, null);
 				return;
@@ -302,6 +318,7 @@ namespace PPTServiceUltra
 			object window = GetProperty(_presentation, "SlideShowWindow");
 			if (window == null)
 			{
+				MarkShowWindowGoneIfNeeded();
 				RaiseShowEndIfNeeded();
 				return;
 			}
@@ -357,6 +374,7 @@ namespace PPTServiceUltra
 				return false;
 			}
 			_hwnd = hwnd;
+			_hadShowWindow = true;
 			if (!_windowOnlyShowing)
 			{
 				BeginWindowOnlyShow();

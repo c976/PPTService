@@ -378,16 +378,19 @@ namespace PPTServiceUltra
 			// 若因此锁死在 ROT，用户重启/换回 Office 后就再也走不到 COM。
 			// 判据用 ROT 轮询观测到的"放映窗口从有到无"边沿：它不像进程退出那样
 			// 被 Office 后台常驻的 POWERPNT 干扰，也不依赖 ShowBegin/ShowEnd 是否走全。
-			if (IsShowing)
-			{
-				return;
-			}
+			// 先消费边沿标志：即使 IsShowing 因 ShowEnd 尚未走完还是 true，
+			// 只要 ROT 观测到放映窗口消失，下一场就应该重新尝试 COM。
 			bool showWindowGone = _rot != null && _rot.ConsumeShowWindowGone();
 			if (showWindowGone)
 			{
 				// 若 COM 依旧异常，看门狗会在宽限期后再次切回 ROT，不影响这一场的可用性。
 				Log.WriteDebug("Auto mode: show window ended, retry COM for next show.");
 				SwitchChannel(UserConfig.InvokeModeCom);
+				return;
+			}
+			if (IsShowing)
+			{
+				return;
 			}
 		}
 

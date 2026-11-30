@@ -378,10 +378,10 @@ namespace PPTServiceUltra
 				HighMaskButton.Visibility = Visibility.Collapsed;
 				PlayHiddenLeftSlideManagerViewStoryboard();
 				PlayHiddenRightSlideManagerViewStoryboard();
-				IsLeftSlideManagerViewShowed = false;
-				IsRightSlideManagerViewShowed = false;
-				WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);
-				FridayReporter.ReportEventImmediately(EventID.CenterRegionHiddenThumbnailListBox);
+			IsLeftSlideManagerViewShowed = false;
+			IsRightSlideManagerViewShowed = false;
+			RestorePptOrAnnotationFocus();
+			FridayReporter.ReportEventImmediately(EventID.CenterRegionHiddenThumbnailListBox);
 			});
 		}
 
@@ -397,7 +397,7 @@ namespace PPTServiceUltra
 			HighMaskButton.Visibility = Visibility.Visible;
 			(Resources["ShowLeftCenterButtonGridStoryBoard"] as Storyboard)?.Begin();
 			SyntacticSugar.CurrentDispatcherBeginInvoke(DispatcherPriority.Background, UpdatePageIndex);
-			WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);
+			RestorePptOrAnnotationFocus(true);
 			PptAnalyzer.CurrentShowPosition = _currentPageIndex;
 			PptAnalyzer.StartAnalyzeAllAsync(AnalyzeRate.Highest);
 		}
@@ -408,7 +408,7 @@ namespace PPTServiceUltra
 			HighMaskButton.Visibility = Visibility.Visible;
 			(Resources["ShowRightCenterButtonGridStoryBoard"] as Storyboard)?.Begin();
 			SyntacticSugar.CurrentDispatcherBeginInvoke(DispatcherPriority.Background, UpdatePageIndex);
-			WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);
+			RestorePptOrAnnotationFocus(true);
 			PptAnalyzer.CurrentShowPosition = _currentPageIndex;
 			PptAnalyzer.StartAnalyzeAllAsync(AnalyzeRate.Highest);
 		}
@@ -418,7 +418,7 @@ namespace PPTServiceUltra
 			IsLeftSlideManagerViewShowed = false;
 			HighMaskButton.Visibility = Visibility.Collapsed;
 			PlayHiddenLeftCenterButtonGridStoryboard();
-			WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);
+			RestorePptOrAnnotationFocus();
 			PptAnalyzer.StopAnalyzeAllAsyn();
 		}
 
@@ -427,7 +427,7 @@ namespace PPTServiceUltra
 			IsRightSlideManagerViewShowed = false;
 			HighMaskButton.Visibility = Visibility.Collapsed;
 			PlayHiddenRightCenterButtonGridStoryboard();
-			WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);
+			RestorePptOrAnnotationFocus();
 			PptAnalyzer.StopAnalyzeAllAsyn();
 		}
 
@@ -674,6 +674,24 @@ namespace PPTServiceUltra
 				RightSlideListBox.ScrollIntoView(RightSlideListBox.SelectedItem);
 			}
 			SubscribeSelectionChangedEvent();
+		}
+
+		/// <summary>
+		/// 缩略图面板打开/关闭时的焦点归属：自实现笔/橡皮模式必须留在工具栏，
+		/// 否则 PPT 前台后会把缩略图上的上下滑动识别成原生翻页。
+		/// </summary>
+		private void RestorePptOrAnnotationFocus(bool toolPanelOpen = false)
+		{
+			// 缩略图面板与板中板/批注面板一致：打开期间工具栏自己持有焦点，
+			// 鼠标模式也不能把 PPT 放到前台，否则面板上的滑动会被它当原生翻页。
+			if (toolPanelOpen ||
+				(UserConfigManager.Load().UseSelfAnnotation &&
+				 AnnotationController.CurrentMode != AnnotationController.Mode.Mouse))
+			{
+				AnnotationController.KeepToolbarFocus();
+				return;
+			}
+			WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);
 		}
 
 		private void UpdateGestureAndMouseLineTrackState()

@@ -141,11 +141,17 @@ namespace PPTServiceUltra
 			return true;
 		}
 
+		private static bool IsSelfAnnotationDrawingMode()
+		{
+			return UserConfigManager.Load().UseSelfAnnotation &&
+				AnnotationController.CurrentMode != AnnotationController.Mode.Mouse;
+		}
+
 		private void PreviousPage()
 		{
 			SyntacticSugar.TryCatchAction(() =>
 			{
-				if (!ViewHelper.SettingsWindowOpen && !ViewHelper.BottomArea.IsNeedStopMouseLineTrack && !ViewHelper.MainWindow.IsLeftSlideManagerViewShowed && !ViewHelper.MainWindow.IsRightSlideManagerViewShowed && !(Math.Abs(ViewHelper.MainWindow.Opacity) < 0.1))
+				if (!IsSelfAnnotationDrawingMode() && !ViewHelper.SettingsWindowOpen && !ViewHelper.BottomArea.IsNeedStopMouseLineTrack && !ViewHelper.MainWindow.IsLeftSlideManagerViewShowed && !ViewHelper.MainWindow.IsRightSlideManagerViewShowed && !(Math.Abs(ViewHelper.MainWindow.Opacity) < 0.1))
 				{
 					PptOperator.Instance.PreviousPage();
 					FridayReporter.ReportEventImmediately(EventID.GesturePreviousPage);
@@ -157,7 +163,7 @@ namespace PPTServiceUltra
 		{
 			SyntacticSugar.TryCatchAction(() =>
 			{
-				if (!ViewHelper.SettingsWindowOpen && !ViewHelper.BottomArea.IsNeedStopMouseLineTrack && !ViewHelper.MainWindow.IsLeftSlideManagerViewShowed && !ViewHelper.MainWindow.IsRightSlideManagerViewShowed && !(Math.Abs(ViewHelper.MainWindow.Opacity) < 0.1))
+				if (!IsSelfAnnotationDrawingMode() && !ViewHelper.SettingsWindowOpen && !ViewHelper.BottomArea.IsNeedStopMouseLineTrack && !ViewHelper.MainWindow.IsLeftSlideManagerViewShowed && !ViewHelper.MainWindow.IsRightSlideManagerViewShowed && !(Math.Abs(ViewHelper.MainWindow.Opacity) < 0.1))
 				{
 					PptOperator.Instance.NextPage();
 					FridayReporter.ReportEventImmediately(EventID.GestureNextPage);
