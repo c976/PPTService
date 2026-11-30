@@ -29,6 +29,8 @@ namespace PPTServiceUltra
 		private bool _switching;
 		private DispatcherTimer _fallbackTimer;
 		private DateTime _comBindDeadline;
+		// 自动降级链中当前通道的观察截止时间；WinEvent 到点仍无放映窗口才降级 ROT。
+		private DateTime _autoStageDeadline = DateTime.MinValue;
 		// 上次看门狗轮询时是否检测到放映进程：进程「从无到有」时给 COM 一段新的
 		// 绑定宽限期，避免开机很久后才开 PPT 时，8 秒旧 deadline 已过、COM 还没
 		// 来得及绑定就被立刻误判失败切到 ROT。
@@ -259,11 +261,15 @@ namespace PPTServiceUltra
 				_active = _com;
 				_comBindDeadline = DateTime.Now.AddSeconds(8.0);
 			}
+			if (_mode == UserConfig.InvokeModeAuto)
+			{
+				_autoStageDeadline = DateTime.Now.AddSeconds(5.0);
+			}
 			_active.Initialize();
 		}
 
 		/// <summary>
-		/// 自动模式看门狗：给 COM 一段绑定宽限期，超时仍拿不到 Application 就切 ROT；
+		/// 自动模式看门狗：COM 失败先切 WinEvent，仍观测不到放映窗口再切 ROT；
 		/// 已经切过去后不再来回抖。只在没有放映时切换。
 		/// </summary>
 		private void StartFallbackWatchdog()
@@ -358,8 +364,9 @@ namespace PPTServiceUltra
 			}
 			if (pptRunning && !_lastPptRunning)
 			{
-				// 放映进程刚出现：给 COM 一段新的绑定宽限期。
+				// 放映进程刚出现：给 COM 一段新的绑定宽限期，也重置自动通道观察期。
 				_comBindDeadline = DateTime.Now.AddSeconds(8.0);
+				_autoStageDeadline = DateTime.Now.AddSeconds(5.0);
 			}
 			_lastPptRunning = pptRunning;
 
@@ -392,8 +399,8 @@ namespace PPTServiceUltra
 				string reason = wpsShowButComIdle ? "WPS slide show window detected but COM not showing" :
 					(wpsShowing ? "WPS running but COM bound to Office" :
 					(hwndMissing ? "show HWND is zero" : "bind timeout"));
-				Log.WriteDebug("PPT COM unavailable (" + reason + "), switching to ROT channel.");
-				SwitchChannel(UserConfig.InvokeModeRot);
+				Log.WriteDebug("PPT COM unavailable (" + reason + "), switching to WinEvent channel.");
+				SwitchChannel(UserConfig.InvokeModeWinEvent);
 				return;
 			}
 
@@ -415,6 +422,14 @@ namespace PPTServiceUltra
 			if (IsShowing)
 			{
 				return;
+			}
+
+			// ③ WinEvent 观察期后仍找不到放映窗口：降级到原 ROT 通道（含窗口态兜底）。
+			if (_active == _winEvent && pptRunning &&
+				ProcessHelper.FindSlideShowWindow() == IntPtr.Zero && now >= _autoStageDeadline)
+			{
+				Log.WriteDebug("Auto mode: WinEvent saw no slide show window, switching to ROT channel.");
+				SwitchChannel(UserConfig.InvokeModeRot);
 			}
 		}
 
