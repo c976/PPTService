@@ -34,7 +34,7 @@ namespace PPTServiceUltra
         private static readonly string[] InvokeModeValues =
         {
             UserConfig.InvokeModeAuto, UserConfig.InvokeModeCom, UserConfig.InvokeModeRot,
-            UserConfig.InvokeModeRotWindow, UserConfig.InvokeModeWinEvent
+            UserConfig.InvokeModeWinEvent
         };
 
         private static int ValueIndex(string[] values, string value)

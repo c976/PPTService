@@ -218,7 +218,6 @@
     <Compile Include="PPTServiceUltra\PptOperator.cs" />
     <Compile Include="PPTServiceUltra\RotPptDriver.cs" />
     <Compile Include="PPTServiceUltra\WindowPptDriverBase.cs" />
-    <Compile Include="PPTServiceUltra\RotWindowPptDriver.cs" />
     <Compile Include="PPTServiceUltra\WinEventPptDriver.cs" />
     <Compile Include="PPTServiceUltra\PptSharer.cs" />
     <Compile Include="PPTServiceUltra\ProcessHelper.cs" />

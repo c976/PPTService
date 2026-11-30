@@ -12,18 +12,16 @@ namespace PPTServiceUltra
 {
 	/// <summary>
 	/// 演示程序调用门面：自身不实现任何具体联动逻辑，按用户选择的调用方式把
-	/// 属性 / 方法 / 事件转发给当前通道。两套通道彼此独立：
+	/// 属性 / 方法 / 事件转发给当前通道。三套通道彼此独立：
 	/// - ComPptDriver：注册表 COM（GetActiveObject + 事件）。
-	/// - RotPptDriver：ROT 枚举 + 后期绑定（兼容 COM 注册损坏 / WPS 多开）。
-	/// - RotWindowPptDriver：ROT 窗口检测（只靠放映窗口识别）。
-	/// - WinEventPptDriver：窗口事件检测（WinEvent + 键盘钩子）。
+	/// - RotPptDriver：ROT 枚举 + 后期绑定（含原窗口态兜底）。
+	/// - WinEventPptDriver：窗口事件 + 键盘钩子（独立可选）。
 	/// "自动"模式优先 COM，绑定不到 Application 时回退到 ROT。
 	/// </summary>
 	public class PptOperator : IPptDriver
 	{
 		private readonly ComPptDriver _com = new ComPptDriver();
 		private RotPptDriver _rot;
-		private RotWindowPptDriver _rotWindow;
 		private WinEventPptDriver _winEvent;
 		private IPptDriver _active;
 		private string _mode = UserConfig.InvokeModeAuto;
@@ -31,8 +29,6 @@ namespace PPTServiceUltra
 		private bool _switching;
 		private DispatcherTimer _fallbackTimer;
 		private DateTime _comBindDeadline;
-		// 自动降级链中当前通道的观察截止时间；到点仍无放映才降级到下一通道。
-		private DateTime _autoStageDeadline = DateTime.MinValue;
 		// 上次看门狗轮询时是否检测到放映进程：进程「从无到有」时给 COM 一段新的
 		// 绑定宽限期，避免开机很久后才开 PPT 时，8 秒旧 deadline 已过、COM 还没
 		// 来得及绑定就被立刻误判失败切到 ROT。
@@ -200,18 +196,16 @@ namespace PPTServiceUltra
 		private string ResolveChannel()
 		{
 			// 自动模式先走 COM；绑定不到由看门狗在宽限期后切 ROT。
-			// 其余三个模式都是强制单一通道。
-			switch (_mode)
+			// WinEvent 只作为用户强制选择的独立通道，不参与自动降级链。
+			if (_mode == UserConfig.InvokeModeRot)
 			{
-				case UserConfig.InvokeModeRot:
-					return UserConfig.InvokeModeRot;
-				case UserConfig.InvokeModeRotWindow:
-					return UserConfig.InvokeModeRotWindow;
-				case UserConfig.InvokeModeWinEvent:
-					return UserConfig.InvokeModeWinEvent;
-				default:
-					return UserConfig.InvokeModeCom;
+				return UserConfig.InvokeModeRot;
 			}
+			if (_mode == UserConfig.InvokeModeWinEvent)
+			{
+				return UserConfig.InvokeModeWinEvent;
+			}
+			return UserConfig.InvokeModeCom;
 		}
 
 		private void SwitchChannel(string channel)
@@ -250,15 +244,6 @@ namespace PPTServiceUltra
 				Hook(_rot);
 				_active = _rot;
 			}
-			else if (channel == UserConfig.InvokeModeRotWindow)
-			{
-				if (_rotWindow == null)
-				{
-					_rotWindow = new RotWindowPptDriver();
-				}
-				Hook(_rotWindow);
-				_active = _rotWindow;
-			}
 			else if (channel == UserConfig.InvokeModeWinEvent)
 			{
 				if (_winEvent == null)
@@ -273,10 +258,6 @@ namespace PPTServiceUltra
 				Hook(_com);
 				_active = _com;
 				_comBindDeadline = DateTime.Now.AddSeconds(8.0);
-			}
-			if (_mode == UserConfig.InvokeModeAuto)
-			{
-				_autoStageDeadline = DateTime.Now.AddSeconds(5.0);
 			}
 			_active.Initialize();
 		}
@@ -341,6 +322,10 @@ namespace PPTServiceUltra
 			{
 				_rot.Stop();
 			}
+			if (_winEvent != null)
+			{
+				_winEvent.Stop();
+			}
 			_initialized = false;
 			_debugShowing = false;
 		}
@@ -373,29 +358,29 @@ namespace PPTServiceUltra
 			}
 			if (pptRunning && !_lastPptRunning)
 			{
-				// 放映进程刚出现：给 COM 一段新的绑定宽限期，也给当前自动通道重置观察期。
+				// 放映进程刚出现：给 COM 一段新的绑定宽限期。
 				_comBindDeadline = DateTime.Now.AddSeconds(8.0);
-				_autoStageDeadline = DateTime.Now.AddSeconds(5.0);
 			}
 			_lastPptRunning = pptRunning;
 
-			// 放映窗口消失边沿：任何自动通道观测到都回 COM，让下一场从优先级头部重试。
-			if (ConsumeAutoShowWindowGone())
-			{
-				Log.WriteDebug("Auto mode: show window ended, retry COM for next show.");
-				SwitchChannel(UserConfig.InvokeModeCom);
-				return;
-			}
-
-			// ① COM 失败：按新优先级先切窗口事件检测。
+			// ① 当前在 COM：绑定失败 / HWND 为 0 时切 ROT。
+			// 必须同时满足「放映进程确实在运行」——否则开机后没有放映进程时，
+			// 8 秒宽限期一到就会因"绑不到"误切 ROT 并永久锁死。
 			if (_active == _com)
 			{
 				bool bindFailed = pptRunning && !_com.IsApplicationBound && DateTime.Now >= _comBindDeadline;
 				bool hwndMissing = _com.IsShowingWithoutWindow;
+				// WPS 与 Office 共存：GetActiveObject("PowerPoint.Application") 常绑到 Office，
+				// 收不到 WPS 的放映事件 → WPS 放映无工具栏。若 WPS 进程在跑、而 COM 绑到的
+				// 路径不是 WPS（且 COM 侧未放映），说明很可能绑错了应用，交给 ROT 通道识别。
 				string boundPath = _com.BoundAppPath;
 				bool boundOffice = boundPath.Length > 0 &&
 					boundPath.IndexOf("wps", StringComparison.OrdinalIgnoreCase) < 0 &&
 					boundPath.IndexOf("wpp", StringComparison.OrdinalIgnoreCase) < 0;
+				// 检测到 WPS 放映窗口后先等 3 秒，让兼容 COM 模式有机会发出 ShowBegin；
+				// 超时仍没进入放映态才交给 ROT 接管，避免误伤 WPS 兼容 COM 正常工作的情况。
+				// 新版 WPS 可能自己注册 PowerPoint.Application，COM 看似绑定成功，
+				// 却收不到 ShowBegin，旧判据（绑错 Office / 绑定超时）都不会触发。
 				bool wpsShowButComIdle = !_com.IsShowing && wpsShowWindow &&
 					_wpsShowWindowSince != DateTime.MinValue &&
 					(now - _wpsShowWindowSince).TotalSeconds >= 3.0;
@@ -407,52 +392,30 @@ namespace PPTServiceUltra
 				string reason = wpsShowButComIdle ? "WPS slide show window detected but COM not showing" :
 					(wpsShowing ? "WPS running but COM bound to Office" :
 					(hwndMissing ? "show HWND is zero" : "bind timeout"));
-				Log.WriteDebug("PPT COM unavailable (" + reason + "), switching to WinEvent channel.");
-				SwitchChannel(UserConfig.InvokeModeWinEvent);
+				Log.WriteDebug("PPT COM unavailable (" + reason + "), switching to ROT channel.");
+				SwitchChannel(UserConfig.InvokeModeRot);
 				return;
 			}
 
+			// ② 当前在 ROT：一场放映结束后回切 COM，让下一场先尝试 COM。
+			// 触发 ROT 的原因只是"这一场 COM 出了异常"，不代表 COM 永久坏了——
+			// 若因此锁死在 ROT，用户重启/换回 Office 后就再也走不到 COM。
+			// 判据用 ROT 轮询观测到的"放映窗口从有到无"边沿：它不像进程退出那样
+			// 被 Office 后台常驻的 POWERPNT 干扰，也不依赖 ShowBegin/ShowEnd 是否走全。
+			// 先消费边沿标志：即使 IsShowing 因 ShowEnd 尚未走完还是 true，
+			// 只要 ROT 观测到放映窗口消失，下一场就应该重新尝试 COM。
+			bool showWindowGone = _rot != null && _rot.ConsumeShowWindowGone();
+			if (showWindowGone)
+			{
+				// 若 COM 依旧异常，看门狗会在宽限期后再次切回 ROT，不影响这一场的可用性。
+				Log.WriteDebug("Auto mode: show window ended, retry COM for next show.");
+				SwitchChannel(UserConfig.InvokeModeCom);
+				return;
+			}
 			if (IsShowing)
 			{
 				return;
 			}
-
-			// ② 窗口事件检测没有找到放映窗口：继续降级到 ROT。
-			if (_active == _winEvent)
-			{
-				if (pptRunning && ProcessHelper.FindSlideShowWindow() == IntPtr.Zero &&
-					now >= _autoStageDeadline)
-				{
-					Log.WriteDebug("Auto mode: WinEvent saw no slide show window, switching to ROT channel.");
-					SwitchChannel(UserConfig.InvokeModeRot);
-				}
-				return;
-			}
-
-			// ③ 正常 ROT 流程拿不到放映信息：最后降级到 ROT窗口检测。
-			// 强制 ROT 模式不进入本看门狗，所以不会被降级。
-			if (_active == _rot)
-			{
-				bool rotFailed = _rot != null && _rot.ConsumeAutoFallbackNeeded() &&
-					pptRunning && now >= _autoStageDeadline;
-				if (rotFailed)
-				{
-					Log.WriteDebug("Auto mode: ROT normal flow unavailable, switching to ROT window detection.");
-					SwitchChannel(UserConfig.InvokeModeRotWindow);
-				}
-			}
-		}
-
-		private bool ConsumeAutoShowWindowGone()
-		{
-			IPptDriver active = _active;
-			RotPptDriver rot = active as RotPptDriver;
-			if (rot != null && rot.ConsumeShowWindowGone())
-			{
-				return true;
-			}
-			WindowPptDriverBase windowDriver = active as WindowPptDriverBase;
-			return windowDriver != null && windowDriver.ConsumeShowWindowGone();
 		}
 
 		public void NextPage()
