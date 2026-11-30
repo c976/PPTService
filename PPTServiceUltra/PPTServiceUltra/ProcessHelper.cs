@@ -270,6 +270,44 @@ namespace PPTServiceUltra
 			}
 		}
 
+		/// <summary>
+		/// 从可执行文件版本资源里提取 Office 版本信息（如 16.0 / 17.0）。
+		/// ROT / 窗口检测通道拿不到 Application.Version 时用它补齐，避免 Office 被误判成未知程序。
+		/// </summary>
+		public static string GetPowerPointVersionInfo(string path)
+		{
+			try
+			{
+				if (string.IsNullOrWhiteSpace(path))
+				{
+					return string.Empty;
+				}
+				FileVersionInfo info = FileVersionInfo.GetVersionInfo(path);
+				string version = info.FileVersion;
+				if (string.IsNullOrWhiteSpace(version))
+				{
+					version = info.ProductVersion;
+				}
+				if (string.IsNullOrWhiteSpace(version))
+				{
+					return string.Empty;
+				}
+				System.Text.RegularExpressions.Match match =
+					System.Text.RegularExpressions.Regex.Match(version, @"^(\d+\.\d+)");
+				return match.Success ? match.Groups[1].Value : string.Empty;
+			}
+			catch
+			{
+				return string.Empty;
+			}
+		}
+
+		/// <summary>返回放映窗口所属进程的版本信息（如 16.0 / 17.0）。</summary>
+		public static string GetSlideShowProcessVersionInfo()
+		{
+			return GetPowerPointVersionInfo(GetSlideShowProcessPath());
+		}
+
 		/// <summary>返回 WPS 放映窗口所属进程的可执行文件路径；取不到时返回 null。</summary>
 		public static string GetWpsSlideShowProcessPath()
 		{

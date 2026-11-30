@@ -81,6 +81,8 @@ namespace PPTServiceUltra
 		// 在自动模式下据此回切 COM。读取即清除，避免重复触发。
 		private bool _showWindowGone;
 		private bool _hadShowWindow;
+		// 正常 ROT 流程拿不到可用放映信息时置位，供自动模式降级到 ROT窗口检测。
+		private bool _autoFallbackNeeded;
 
 		public event EventHandler ShowBegin;
 		public event EventHandler ShowEnd;
@@ -108,6 +110,14 @@ namespace PPTServiceUltra
 			bool gone = _showWindowGone;
 			_showWindowGone = false;
 			return gone;
+		}
+
+		/// <summary>读取并清除“ROT 正常流程不可用”标志，供自动模式降级到 ROT窗口检测。</summary>
+		public bool ConsumeAutoFallbackNeeded()
+		{
+			bool needed = _autoFallbackNeeded;
+			_autoFallbackNeeded = false;
+			return needed;
 		}
 
 		/// <summary>
@@ -255,6 +265,7 @@ namespace PPTServiceUltra
 			{
 				if (active == null || !AreSameComObject(active, _presentation))
 				{
+					_autoFallbackNeeded = true;
 					MarkShowWindowGoneIfNeeded();
 					RaiseShowEndIfNeeded();
 					ReleaseBinding(false);
@@ -270,6 +281,7 @@ namespace PPTServiceUltra
 			int count = GetSlideShowWindowCount(_app);
 			if (count <= 0)
 			{
+				_autoFallbackNeeded = true;
 				MarkShowWindowGoneIfNeeded();
 				RaiseShowEndIfNeeded();
 				_slideShowWindow = SafeReplace(_slideShowWindow, null);
@@ -280,6 +292,7 @@ namespace PPTServiceUltra
 			object window = GetProperty(_presentation, "SlideShowWindow");
 			if (window == null)
 			{
+				_autoFallbackNeeded = true;
 				MarkShowWindowGoneIfNeeded();
 				RaiseShowEndIfNeeded();
 				return;
@@ -374,6 +387,7 @@ namespace PPTServiceUltra
 			object best = FindBestApplication(out bestRank, out boundRank);
 			if (best == null)
 			{
+				_autoFallbackNeeded = true;
 				return;
 			}
 
@@ -404,6 +418,14 @@ namespace PPTServiceUltra
 			// 其余两侧）。COM 通道绑定时会更新它，本通道也要更新，否则 Office 会错落到两侧。
 			string appPath = GetStringProperty(_app, "Path");
 			string appVersion = GetStringProperty(_app, "Version");
+			if (string.IsNullOrWhiteSpace(appVersion))
+			{
+				appVersion = ProcessHelper.GetPowerPointVersionInfo(appPath);
+				if (string.IsNullOrWhiteSpace(appVersion))
+				{
+					appVersion = ProcessHelper.GetSlideShowProcessVersionInfo();
+				}
+			}
 			if (!string.IsNullOrWhiteSpace(appPath))
 			{
 				Collection.PptVersionManager.UpdatePptApplicationInfo(appPath, appVersion);

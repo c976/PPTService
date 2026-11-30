@@ -26,12 +26,22 @@ namespace PPTServiceUltra
 
 		protected IntPtr _hwnd;
 		protected bool _isShowing;
+		protected bool _showWindowGone;
+		protected bool _hadShowWindow;
 		protected int _currentPage = 1;
 		protected readonly List<Slide> _slides = new List<Slide>();
 
 		public event EventHandler ShowBegin;
 		public event EventHandler ShowEnd;
 		public event EventHandler NextSlide;
+
+		/// <summary>自动模式消费“放映窗口消失”边沿，用完后清除。</summary>
+		public bool ConsumeShowWindowGone()
+		{
+			bool gone = _showWindowGone;
+			_showWindowGone = false;
+			return gone;
+		}
 
 		public bool IsShowing
 		{
@@ -157,9 +167,15 @@ namespace PPTServiceUltra
 			IntPtr hwnd = FindShowWindow();
 			if (hwnd == IntPtr.Zero)
 			{
+				if (_hadShowWindow)
+				{
+					_showWindowGone = true;
+					_hadShowWindow = false;
+				}
 				RaiseShowEndIfNeeded();
 				return;
 			}
+			_hadShowWindow = true;
 			_hwnd = hwnd;
 			if (_isShowing)
 			{
@@ -169,7 +185,7 @@ namespace PPTServiceUltra
 			string path = ProcessHelper.GetSlideShowProcessPath();
 			if (!string.IsNullOrWhiteSpace(path))
 			{
-				PptVersionManager.UpdatePptApplicationInfo(path, string.Empty);
+				PptVersionManager.UpdatePptApplicationInfo(path, ProcessHelper.GetPowerPointVersionInfo(path));
 			}
 			_isShowing = true;
 			ShowBegin?.Invoke(this, EventArgs.Empty);
