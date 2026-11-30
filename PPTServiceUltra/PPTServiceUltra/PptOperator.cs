@@ -15,12 +15,16 @@ namespace PPTServiceUltra
 	/// 属性 / 方法 / 事件转发给当前通道。两套通道彼此独立：
 	/// - ComPptDriver：注册表 COM（GetActiveObject + 事件）。
 	/// - RotPptDriver：ROT 枚举 + 后期绑定（兼容 COM 注册损坏 / WPS 多开）。
+	/// - WindowStatePptDriver：窗口态兜底（只靠放映窗口识别）。
+	/// - WinEventPptDriver：窗口事件检测（WinEvent + 键盘钩子）。
 	/// "自动"模式优先 COM，绑定不到 Application 时回退到 ROT。
 	/// </summary>
 	public class PptOperator : IPptDriver
 	{
 		private readonly ComPptDriver _com = new ComPptDriver();
 		private RotPptDriver _rot;
+		private WindowStatePptDriver _window;
+		private WinEventPptDriver _winEvent;
 		private IPptDriver _active;
 		private string _mode = UserConfig.InvokeModeAuto;
 		private bool _initialized;
@@ -194,7 +198,18 @@ namespace PPTServiceUltra
 		private string ResolveChannel()
 		{
 			// 自动模式先走 COM；绑定不到由看门狗在宽限期后切 ROT。
-			return _mode == UserConfig.InvokeModeRot ? UserConfig.InvokeModeRot : UserConfig.InvokeModeCom;
+			// 其余三个模式都是强制单一通道。
+			switch (_mode)
+			{
+				case UserConfig.InvokeModeRot:
+					return UserConfig.InvokeModeRot;
+				case UserConfig.InvokeModeWindow:
+					return UserConfig.InvokeModeWindow;
+				case UserConfig.InvokeModeWinEvent:
+					return UserConfig.InvokeModeWinEvent;
+				default:
+					return UserConfig.InvokeModeCom;
+			}
 		}
 
 		private void SwitchChannel(string channel)
@@ -232,6 +247,24 @@ namespace PPTServiceUltra
 				}
 				Hook(_rot);
 				_active = _rot;
+			}
+			else if (channel == UserConfig.InvokeModeWindow)
+			{
+				if (_window == null)
+				{
+					_window = new WindowStatePptDriver();
+				}
+				Hook(_window);
+				_active = _window;
+			}
+			else if (channel == UserConfig.InvokeModeWinEvent)
+			{
+				if (_winEvent == null)
+				{
+					_winEvent = new WinEventPptDriver();
+				}
+				Hook(_winEvent);
+				_active = _winEvent;
 			}
 			else
 			{

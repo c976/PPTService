@@ -107,6 +107,8 @@
                 <ComboBoxItem Content="自动" Tag="Auto" />
                 <ComboBoxItem Content="COM调用" Tag="Com" />
                 <ComboBoxItem Content="ROT兼容调用" Tag="Rot" />
+                <ComboBoxItem Content="窗口态兜底" Tag="Window" />
+                <ComboBoxItem Content="窗口事件检测" Tag="WinEvent" />
               </ComboBox>
             </Grid>
           </StackPanel>

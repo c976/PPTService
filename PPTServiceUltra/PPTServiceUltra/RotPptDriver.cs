@@ -72,9 +72,6 @@ namespace PPTServiceUltra
 		private int _currentPage;
 		private string _pptFilePath;
 		private bool _isShowing;
-		// WPS 新版放映时 ROT 对象可能是空壳（ActivePresentation / SlideShowWindows 都为空），
-		// 此时只靠窗口标题维持一条「窗口态放映」：能显示工具栏，但页数/翻页用降级实现。
-		private bool _windowOnlyShowing;
 		private bool _started;
 		private bool _needRebind;
 		private DateTime _lastActivity = DateTime.MinValue;
@@ -246,29 +243,9 @@ namespace PPTServiceUltra
 				return;
 			}
 
-			// 先让正常 ROT 通道优先：831 及之前 WPS ROT 可绑定时，笔、橡皮、结束放映
-			// 都依赖这条通道。窗口态只是 ROT 拿不到放映信息时的兜底，不能反过来抢先。
-			IntPtr wpsShowHwnd = ProcessHelper.FindWpsSlideShowWindow();
-			if (_windowOnlyShowing && wpsShowHwnd == IntPtr.Zero)
-			{
-				MarkShowWindowGoneIfNeeded();
-				RaiseShowEndIfNeeded();
-				_windowOnlyShowing = false;
-				_hwnd = IntPtr.Zero;
-			}
-
 			if (_app == null || _needRebind)
 			{
-				if (_app == null && wpsShowHwnd == IntPtr.Zero && _isShowing)
-				{
-					MarkShowWindowGoneIfNeeded();
-					RaiseShowEndIfNeeded();
-				}
 				TryBindBestApplication();
-				if (_app == null && TryWindowOnlyFallback(wpsShowHwnd))
-				{
-					return;
-				}
 				return;
 			}
 
@@ -282,10 +259,6 @@ namespace PPTServiceUltra
 					RaiseShowEndIfNeeded();
 					ReleaseBinding(false);
 					_needRebind = true;
-					if (TryWindowOnlyFallback(wpsShowHwnd))
-					{
-						return;
-					}
 					return;
 				}
 			}
@@ -297,23 +270,12 @@ namespace PPTServiceUltra
 			int count = GetSlideShowWindowCount(_app);
 			if (count <= 0)
 			{
-				if (TryWindowOnlyFallback(wpsShowHwnd))
-				{
-					return;
-				}
 				MarkShowWindowGoneIfNeeded();
 				RaiseShowEndIfNeeded();
 				_slideShowWindow = SafeReplace(_slideShowWindow, null);
 				return;
 			}
 			_hadShowWindow = true;
-			// 正常 ROT 又能看到放映窗口时，静默结束窗口态并交回 COM 属性驱动。
-			// 这里不能发 ShowEnd：PptOperator 会在自动模式下借机把通道切回 COM。
-			if (_windowOnlyShowing)
-			{
-				_windowOnlyShowing = false;
-				_isShowing = false;
-			}
 
 			object window = GetProperty(_presentation, "SlideShowWindow");
 			if (window == null)
@@ -362,51 +324,6 @@ namespace PPTServiceUltra
 			{
 				_lastActivity = DateTime.Now;
 			}
-		}
-
-		/// <summary>
-		/// 只有正常 ROT 通道拿不到放映信息时才启用窗口态；可绑定的 ROT 放映不受影响。
-		/// </summary>
-		private bool TryWindowOnlyFallback(IntPtr hwnd)
-		{
-			if (hwnd == IntPtr.Zero || (_isShowing && !_windowOnlyShowing))
-			{
-				return false;
-			}
-			_hwnd = hwnd;
-			_hadShowWindow = true;
-			if (!_windowOnlyShowing)
-			{
-				BeginWindowOnlyShow();
-			}
-			else
-			{
-				_lastActivity = DateTime.Now;
-			}
-			return true;
-		}
-
-		/// <summary>
-		/// WPS ROT 空壳对象下的降级放映：只凭放映窗口显示工具栏，页数用占位值。
-		/// 窗口消失时由 PollOnce 统一发 ShowEnd。
-		/// </summary>
-		private void BeginWindowOnlyShow()
-		{
-			// 窗口态没有 ROT 绑定流程，这里必须自己把版本信息标成 WPS；
-			// 否则上一场 Office 放映留下的 IsOffice2016OrLater 会让翻页按钮停在底部。
-			string wpsPath = ProcessHelper.GetWpsSlideShowProcessPath();
-			if (!string.IsNullOrWhiteSpace(wpsPath))
-			{
-				Collection.PptVersionManager.UpdatePptApplicationInfo(wpsPath, string.Empty);
-			}
-			_windowOnlyShowing = true;
-			_pptFilePath = string.Empty;
-			_slides = new List<Slide>();
-			_slidesCount = 1;
-			_currentPage = 1;
-			_isShowing = true;
-			_lastActivity = DateTime.Now;
-			ShowBegin?.Invoke(this, EventArgs.Empty);
 		}
 
 		private void BeginShow()
@@ -1027,39 +944,16 @@ namespace PPTServiceUltra
 
 		public void NextPage()
 		{
-			if (TryWindowOnlyKey(0x27)) // VK_RIGHT
-			{
-				return;
-			}
 			InvokeView("Next");
 		}
 
 		public void PreviousPage()
 		{
-			if (TryWindowOnlyKey(0x25)) // VK_LEFT
-			{
-				return;
-			}
 			InvokeView("Previous");
-		}
-
-		private bool TryWindowOnlyKey(uint virtualKey)
-		{
-			if (!_windowOnlyShowing || _hwnd == IntPtr.Zero)
-			{
-				return false;
-			}
-			WindowsApi.PostMessage(_hwnd, 0x0100, virtualKey, 0); // WM_KEYDOWN
-			WindowsApi.PostMessage(_hwnd, 0x0101, virtualKey, 0); // WM_KEYUP
-			return true;
 		}
 
 		public void Exit()
 		{
-			if (TryWindowOnlyKey(0x1B)) // VK_ESCAPE
-			{
-				return;
-			}
 			InvokeView("Exit");
 		}
 

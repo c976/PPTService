@@ -33,7 +33,8 @@ namespace PPTServiceUltra
         private static readonly string[] PagePosValues = { "Default", "Bottom", "Both", "None" };
         private static readonly string[] InvokeModeValues =
         {
-            UserConfig.InvokeModeAuto, UserConfig.InvokeModeCom, UserConfig.InvokeModeRot
+            UserConfig.InvokeModeAuto, UserConfig.InvokeModeCom, UserConfig.InvokeModeRot,
+            UserConfig.InvokeModeWindow, UserConfig.InvokeModeWinEvent
         };
 
         private static int ValueIndex(string[] values, string value)

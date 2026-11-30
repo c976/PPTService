@@ -59,6 +59,8 @@ namespace PPTServiceUltra
 
 		private const string WpsSimplifyName = "wps";
 
+		private const string PptSimplifyName = "powerpnt";
+
 		public static bool HasPowerPointProcess()
 		{
 			bool result = false;
@@ -177,6 +179,95 @@ namespace PPTServiceUltra
 				// 进程窗口枚举失败不影响其它判据。
 			}
 			return IntPtr.Zero;
+		}
+
+		/// <summary>
+		/// 返回任意演示程序（PowerPoint / WPS）的放映窗口句柄；没有时返回 IntPtr.Zero。
+		/// 放映窗口的 MainWindowHandle 常为 0，所以枚举所有顶层窗口并按标题匹配。
+		/// </summary>
+		public static IntPtr FindSlideShowWindow()
+		{
+			try
+			{
+				HashSet<uint> pptPids = new HashSet<uint>();
+				foreach (string name in new[] { PptSimplifyName, WppSimplifyName, WpsSimplifyName })
+				{
+					foreach (Process process in Process.GetProcessesByName(name))
+					{
+						using (process)
+						{
+							pptPids.Add((uint)process.Id);
+						}
+					}
+				}
+				if (pptPids.Count == 0)
+				{
+					return IntPtr.Zero;
+				}
+
+				IntPtr found = IntPtr.Zero;
+				EnumWindows(delegate(IntPtr handle, IntPtr parameter)
+				{
+					if (found != IntPtr.Zero || !WindowsApi.IsWindowVisible(handle))
+					{
+						return true;
+					}
+					uint pid;
+					GetWindowThreadProcessId(handle, out pid);
+					if (!pptPids.Contains(pid))
+					{
+						return true;
+					}
+					int length = GetWindowTextLength(handle);
+					if (length <= 0)
+					{
+						return true;
+					}
+					StringBuilder text = new StringBuilder(length + 1);
+					GetWindowText(handle, text, text.Capacity);
+					string title = text.ToString();
+					if (title.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0 ||
+						title.IndexOf("幻灯片放映", StringComparison.Ordinal) >= 0 ||
+						title.IndexOf("放映", StringComparison.Ordinal) >= 0)
+					{
+						found = handle;
+					}
+					return true;
+				}, IntPtr.Zero);
+				return found;
+			}
+			catch
+			{
+				// 进程窗口枚举失败不影响其它判据。
+			}
+			return IntPtr.Zero;
+		}
+
+		/// <summary>返回放映窗口所属进程的可执行文件路径；取不到时返回 null。</summary>
+		public static string GetSlideShowProcessPath()
+		{
+			try
+			{
+				IntPtr hwnd = FindSlideShowWindow();
+				if (hwnd == IntPtr.Zero)
+				{
+					return null;
+				}
+				uint pid;
+				GetWindowThreadProcessId(hwnd, out pid);
+				if (pid == 0)
+				{
+					return null;
+				}
+				using (Process process = Process.GetProcessById((int)pid))
+				{
+					return process.MainModule.FileName;
+				}
+			}
+			catch
+			{
+				return null;
+			}
 		}
 
 		/// <summary>返回 WPS 放映窗口所属进程的可执行文件路径；取不到时返回 null。</summary>
