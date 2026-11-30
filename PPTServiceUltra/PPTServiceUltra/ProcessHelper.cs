@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using PPTServiceUltra.Collection;
 
 namespace PPTServiceUltra
 {
@@ -306,6 +307,44 @@ namespace PPTServiceUltra
 		public static string GetSlideShowProcessVersionInfo()
 		{
 			return GetPowerPointVersionInfo(GetSlideShowProcessPath());
+		}
+
+		/// <summary>
+		/// ROT 通道使用的版本识别：优先 Application.Path/Version，缺失时从可执行文件版本补齐。
+		/// </summary>
+		public static void UpdatePptVersionFromApplication(string appPath, string appVersion)
+		{
+			if (string.IsNullOrWhiteSpace(appPath))
+			{
+				return;
+			}
+			if (string.IsNullOrWhiteSpace(appVersion))
+			{
+				appVersion = GetPowerPointVersionInfo(appPath);
+			}
+			if (string.IsNullOrWhiteSpace(appVersion))
+			{
+				appVersion = GetSlideShowProcessVersionInfo();
+			}
+			PptVersionManager.UpdatePptApplicationInfo(appPath, appVersion);
+		}
+
+		/// <summary>
+		/// ROT窗口检测 / 窗口事件检测共用的版本识别：以真实放映窗口进程为准。
+		/// </summary>
+		public static void UpdatePptVersionFromSlideShowProcess()
+		{
+			string path = GetSlideShowProcessPath();
+			if (string.IsNullOrWhiteSpace(path))
+			{
+				return;
+			}
+			string version = GetPowerPointVersionInfo(path);
+			if (string.IsNullOrWhiteSpace(version))
+			{
+				version = GetSlideShowProcessVersionInfo();
+			}
+			PptVersionManager.UpdatePptApplicationInfo(path, version);
 		}
 
 		/// <summary>返回 WPS 放映窗口所属进程的可执行文件路径；取不到时返回 null。</summary>

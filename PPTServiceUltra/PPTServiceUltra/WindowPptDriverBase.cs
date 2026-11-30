@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Office.Interop.PowerPoint;
-using PPTServiceUltra.Collection;
 
 namespace PPTServiceUltra
 {
@@ -182,11 +181,7 @@ namespace PPTServiceUltra
 				return;
 			}
 			_currentPage = 1;
-			string path = ProcessHelper.GetSlideShowProcessPath();
-			if (!string.IsNullOrWhiteSpace(path))
-			{
-				PptVersionManager.UpdatePptApplicationInfo(path, ProcessHelper.GetPowerPointVersionInfo(path));
-			}
+			ProcessHelper.UpdatePptVersionFromSlideShowProcess();
 			_isShowing = true;
 			ShowBegin?.Invoke(this, EventArgs.Empty);
 		}

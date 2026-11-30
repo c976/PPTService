@@ -418,18 +418,7 @@ namespace PPTServiceUltra
 			// 其余两侧）。COM 通道绑定时会更新它，本通道也要更新，否则 Office 会错落到两侧。
 			string appPath = GetStringProperty(_app, "Path");
 			string appVersion = GetStringProperty(_app, "Version");
-			if (string.IsNullOrWhiteSpace(appVersion))
-			{
-				appVersion = ProcessHelper.GetPowerPointVersionInfo(appPath);
-				if (string.IsNullOrWhiteSpace(appVersion))
-				{
-					appVersion = ProcessHelper.GetSlideShowProcessVersionInfo();
-				}
-			}
-			if (!string.IsNullOrWhiteSpace(appPath))
-			{
-				Collection.PptVersionManager.UpdatePptApplicationInfo(appPath, appVersion);
-			}
+			ProcessHelper.UpdatePptVersionFromApplication(appPath, appVersion);
 			Log.WriteDebug("RotPptDriver bound application, rank=" + bestRank);
 		}
 
