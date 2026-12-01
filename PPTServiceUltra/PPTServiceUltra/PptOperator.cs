@@ -27,6 +27,8 @@ namespace PPTServiceUltra
 		private WinEventPptDriver _winEvent;
 		private IPptDriver _active;
 		private string _mode = UserConfig.InvokeModeAuto;
+		// 放映中改调用方式时暂存，放映结束再真正切换；避免"配置已保存但通道没换"。
+		private string _pendingMode;
 		private bool _initialized;
 		private bool _switching;
 		private DispatcherTimer _fallbackTimer;
@@ -141,6 +143,16 @@ namespace PPTServiceUltra
 		{
 			ShowEnd?.Invoke(this, e);
 
+			// 放映中切换的调用方式在放映结束后立即落地，不必重启程序。
+			if (_pendingMode != null && !_switching && !DebugMode.IsEnabled &&
+				_active != null && ReferenceEquals(sender, _active) && !IsShowing)
+			{
+				string pending = _pendingMode;
+				_pendingMode = null;
+				ApplyInvokeMode(pending);
+				return;
+			}
+
 			// 自动模式：一场放映结束后把通道复位回 COM，让下一场（可能换了软件，
 			// 如 WPS→Office）先尝试 COM。此前一旦因 WPS 切到 ROT 就永不回切，
 			// 之后即使用 Office 也强制走 ROT，COM 再也不被尝试。
@@ -178,21 +190,21 @@ namespace PPTServiceUltra
 		public void ApplyInvokeMode(string mode)
 		{
 			string normalized = UserConfig.NormalizeInvokeMode(mode);
-			if (_mode == normalized && _initialized)
-			{
-				return;
-			}
-			_mode = normalized;
 			if (!_initialized || DebugMode.IsEnabled)
 			{
+				_pendingMode = normalized;
 				return;
 			}
-			// 放映中改调用方式不打断当前通道；配置已落盘，下一场放映/下次启动生效。
+			// 放映中不打断当前通道，但必须暂存待应用模式；放映结束时兑现。
 			if (IsShowing)
 			{
+				_pendingMode = normalized;
+				_mode = normalized;
 				StopFallbackWatchdog();
 				return;
 			}
+			_pendingMode = null;
+			_mode = normalized;
 			SwitchChannel(ResolveChannel());
 			StartFallbackWatchdog();
 		}
@@ -313,6 +325,7 @@ namespace PPTServiceUltra
 			// 启动时就按用户配置选择通道，避免强制 WinEvent / ROT 时仍先启动 COM
 			// 而产生无意义的 RPC_E_CALL_REJECTED 日志（MainWindow 随后 ApplyCurrent 幂等）。
 			_mode = UserConfig.NormalizeInvokeMode(UserConfigManager.Load().PptInvokeMode);
+			_pendingMode = null;
 			_initialized = true;
 			if (DebugMode.IsEnabled)
 			{
@@ -432,7 +445,7 @@ namespace PPTServiceUltra
 			// 被 Office 后台常驻的 POWERPNT 干扰，也不依赖 ShowBegin/ShowEnd 是否走全。
 			// 先消费边沿标志：即使 IsShowing 因 ShowEnd 尚未走完还是 true，
 			// 只要 ROT 观测到放映窗口消失，下一场就应该重新尝试 COM。
-			bool showWindowGone = _rot != null && _rot.ConsumeShowWindowGone();
+			bool showWindowGone = _active == _rot && _rot != null && _rot.ConsumeShowWindowGone();
 			if (showWindowGone)
 			{
 				// 若 COM 依旧异常，看门狗会在宽限期后再次切回 ROT，不影响这一场的可用性。

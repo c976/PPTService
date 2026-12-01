@@ -28,6 +28,7 @@ namespace PPTServiceUltra
 		protected bool _showWindowGone;
 		protected bool _hadShowWindow;
 		protected int _currentPage = 1;
+		protected int _slidesCount = 1;
 		protected readonly List<Slide> _slides = new List<Slide>();
 
 		public event EventHandler ShowBegin;
@@ -40,6 +41,31 @@ namespace PPTServiceUltra
 			bool gone = _showWindowGone;
 			_showWindowGone = false;
 			return gone;
+		}
+
+		/// <summary>WinEvent 的 COM 页码增强入口；只更新显示数据，不改变窗口态显示/隐藏。</summary>
+		protected void ApplyComSlideInfo(int page, int total)
+		{
+			if (total > 0)
+			{
+				_slidesCount = total;
+			}
+			if (page <= 0)
+			{
+				return;
+			}
+			if (_isShowing && page != _currentPage)
+			{
+				_currentPage = page;
+				if (NextSlide != null)
+				{
+					NextSlide(this, EventArgs.Empty);
+				}
+			}
+			else if (!_isShowing)
+			{
+				_currentPage = page;
+			}
 		}
 
 		public bool IsShowing
@@ -55,7 +81,7 @@ namespace PPTServiceUltra
 
 		public int SlidesCount
 		{
-			get { return 1; }
+			get { return _slidesCount; }
 		}
 
 		public string PptFilePath
@@ -80,7 +106,7 @@ namespace PPTServiceUltra
 
 		public int EndingSlide
 		{
-			get { return 1; }
+			get { return _slidesCount; }
 		}
 
 		public PpSlideShowType? PptShowType

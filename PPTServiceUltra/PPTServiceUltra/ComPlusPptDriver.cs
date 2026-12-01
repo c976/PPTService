@@ -282,9 +282,9 @@ namespace PPTServiceUltra
 				}
 				SafeRelease(app);
 
-				// Pinco 同款兜底：ROT 里没有实例时，读 LocalServer32 后 CoCreateInstance。
-				// 命中本机「PowerPoint.Application ProgID 子键缺失但 CLSID/LocalServer32 完好」的场景。
-				if (!string.IsNullOrWhiteSpace(ReadLocalServer32(clsid)))
+				// Pinco 同款兜底：不把 LocalServer32 读取当作 CoCreateInstance 前置条件。
+				// 仅在演示进程存在时创建，避免空闲状态反复拉起 PowerPoint/WPS。
+				if (ProcessHelper.HasPowerPointProcess() || ProcessHelper.HasWppProcess())
 				{
 					app = CreateInstanceByClsid(clsid);
 					if (TryAcceptApplication(app))
@@ -379,11 +379,27 @@ namespace PPTServiceUltra
 				try
 				{
 					using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
-					using (RegistryKey key = root.OpenSubKey(@"SOFTWARE\Classes\" + suffix))
 					{
-						if (key != null)
+						using (RegistryKey key = root.OpenSubKey(@"SOFTWARE\Classes\" + suffix))
 						{
-							return Convert.ToString(key.GetValue(string.Empty), CultureInfo.InvariantCulture);
+							if (key != null)
+							{
+								return Convert.ToString(key.GetValue(string.Empty), CultureInfo.InvariantCulture);
+							}
+						}
+						using (RegistryKey key = root.OpenSubKey(@"SOFTWARE\" + suffix))
+						{
+							if (key != null)
+							{
+								return Convert.ToString(key.GetValue(string.Empty), CultureInfo.InvariantCulture);
+							}
+						}
+						using (RegistryKey key = root.OpenSubKey(@"SOFTWARE\WOW6432Node\" + suffix))
+						{
+							if (key != null)
+							{
+								return Convert.ToString(key.GetValue(string.Empty), CultureInfo.InvariantCulture);
+							}
 						}
 					}
 				}

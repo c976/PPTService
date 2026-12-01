@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows;
 
@@ -8,7 +10,7 @@ namespace PPTServiceUltra
 	/// <summary>
 	/// 窗口事件检测通道：用 WinEvent 钩子感知放映窗口出现/消失/前台变化，
 	/// 用低层键盘钩子识别放映中的前后翻页，并用定时器兜底检查进程退出。
-	/// 与 COM / ROT 完全独立，不读取演示文稿对象，缩略图导出不支持。
+	/// 显示/隐藏不依赖 COM；命中放映窗口后用自带 COM 读取真实页码，读不到仍用 1/1 兜底。
 	/// </summary>
 	internal sealed class WinEventPptDriver : WindowPptDriverBase
 	{
@@ -24,6 +26,19 @@ namespace PPTServiceUltra
 		private const int VkRight = 0x27;
 		private const int VkNext = 0x22;
 
+		// WinEvent 自带一套 COM 后期绑定读取页码，不复用 COMPlus/ROT 驱动状态。
+		private static readonly string[] SlideProgIds =
+		{
+			"KWpp.Application", "Wpp.Application", "PowerPoint.Application"
+		};
+
+		private static readonly string[] SlideClsids =
+		{
+			"44720441-94BF-4940-926D-4F38FECF2A48",
+			"44720441-94BF-4940-926D-4F38FECF2A47",
+			"91493441-5A91-11CF-8700-00AA0060263B"
+		};
+
 		private delegate void WinEventProc(IntPtr hook, uint eventType, IntPtr hwnd,
 			int idObject, int idChild, uint eventThread, uint eventTime);
 
@@ -36,7 +51,17 @@ namespace PPTServiceUltra
 
 		protected override IntPtr FindShowWindow()
 		{
-			return ProcessHelper.FindSlideShowWindow();
+			IntPtr hwnd = ProcessHelper.FindSlideShowWindow();
+			if (hwnd != IntPtr.Zero)
+			{
+				int page;
+				int total;
+				if (TryReadSlideInfoFromCom(hwnd, out page, out total))
+				{
+					ApplyComSlideInfo(page, total);
+				}
+			}
+			return hwnd;
 		}
 
 		protected override void OnStart()
@@ -118,6 +143,301 @@ namespace PPTServiceUltra
 			GetWindowThreadProcessId(_hwnd, out showPid);
 			return foregroundPid != 0 && foregroundPid == showPid;
 		}
+
+		private static bool TryReadSlideInfoFromCom(IntPtr expectedHwnd, out int page, out int total)
+		{
+			page = 0;
+			total = 0;
+			object app;
+			object presentation;
+			if (!BindSlideApplication(out app, out presentation))
+			{
+				return false;
+			}
+			object window = null;
+			object view = null;
+			object slide = null;
+			object slides = null;
+			try
+			{
+				window = MatchSlideWindow(app, expectedHwnd);
+				if (window == null)
+				{
+					return false;
+				}
+				view = GetProperty(window, "View");
+				slide = GetProperty(view, "Slide");
+				page = ToInt(GetProperty(slide, "SlideIndex"));
+				if (page == 0)
+				{
+					page = ToInt(GetProperty(view, "CurrentShowPosition"));
+				}
+				slides = GetProperty(presentation, "Slides");
+				total = ToInt(GetProperty(slides, "Count"));
+				return page > 0 && total > 0;
+			}
+			finally
+			{
+				Release(slides);
+				Release(slide);
+				Release(view);
+				Release(window);
+				Release(presentation);
+				Release(app);
+			}
+		}
+
+		private static bool BindSlideApplication(out object app, out object presentation)
+		{
+			app = null;
+			presentation = null;
+			List<Guid> tried = new List<Guid>();
+			foreach (string progId in SlideProgIds)
+			{
+				object candidate = null;
+				try
+				{
+					candidate = Marshal.GetActiveObject(progId);
+					if (TryAcceptApp(candidate, out app, out presentation))
+					{
+						return true;
+					}
+					Release(candidate);
+				}
+				catch
+				{
+					Release(candidate);
+				}
+				Guid clsid;
+				if (CLSIDFromProgID(progId, out clsid) == 0 && !tried.Contains(clsid))
+				{
+					tried.Add(clsid);
+					candidate = GetActiveObjectByClsid(clsid);
+					if (TryAcceptApp(candidate, out app, out presentation))
+					{
+						return true;
+					}
+					Release(candidate);
+				}
+			}
+			foreach (string text in SlideClsids)
+			{
+				Guid clsid;
+				try
+				{
+					clsid = new Guid(text);
+				}
+				catch
+				{
+					continue;
+				}
+				if (tried.Contains(clsid))
+				{
+					continue;
+				}
+				tried.Add(clsid);
+				object candidate = GetActiveObjectByClsid(clsid);
+				if (TryAcceptApp(candidate, out app, out presentation))
+				{
+					return true;
+				}
+				Release(candidate);
+				if (ProcessHelper.HasPowerPointProcess() || ProcessHelper.HasWppProcess())
+				{
+					candidate = CreateInstanceByClsid(clsid);
+					if (TryAcceptApp(candidate, out app, out presentation))
+					{
+						return true;
+					}
+					Release(candidate);
+				}
+			}
+			return false;
+		}
+
+		private static bool TryAcceptApp(object candidate, out object app, out object presentation)
+		{
+			app = null;
+			presentation = null;
+			if (candidate == null)
+			{
+				return false;
+			}
+			object active = GetProperty(candidate, "ActivePresentation");
+			if (active == null)
+			{
+				object windows = GetProperty(candidate, "SlideShowWindows");
+				int count = ToInt(GetProperty(windows, "Count"));
+				if (count > 0)
+				{
+					object window = GetIndexedProperty(windows, "Item", 1);
+					if (window != null)
+					{
+						active = GetProperty(window, "Presentation");
+						Release(window);
+					}
+				}
+				Release(windows);
+			}
+			if (active == null)
+			{
+				return false;
+			}
+			app = candidate;
+			presentation = active;
+			ProcessHelper.UpdatePptVersionFromApplication(
+				GetStringProperty(candidate, "Path"), GetStringProperty(candidate, "Version"));
+			return true;
+		}
+
+		private static object MatchSlideWindow(object app, IntPtr expectedHwnd)
+		{
+			object windows = GetProperty(app, "SlideShowWindows");
+			int count = ToInt(GetProperty(windows, "Count"));
+			object matched = null;
+			object first = null;
+			for (int i = 1; i <= count; i++)
+			{
+				object item = GetIndexedProperty(windows, "Item", i);
+				if (item == null)
+				{
+					continue;
+				}
+				if (first == null)
+				{
+					first = item;
+				}
+				IntPtr hwnd = ToIntPtr(GetProperty(item, "HWND"));
+				if (expectedHwnd != IntPtr.Zero && hwnd == expectedHwnd)
+				{
+					matched = item;
+					break;
+				}
+				if (item != first)
+				{
+					Release(item);
+				}
+			}
+			Release(windows);
+			// COM 拿不到 HWND 或与窗口检测句柄不一致时，仍用唯一放映窗口读页码。
+			if (matched == null && count == 1)
+			{
+				matched = first;
+			}
+			else if (matched == null)
+			{
+				Release(first);
+			}
+			return matched;
+		}
+
+		private static object GetProperty(object target, string name)
+		{
+			if (target == null)
+			{
+				return null;
+			}
+			try
+			{
+				return target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, null);
+			}
+			catch
+			{
+				return null;
+			}
+		}
+
+		private static object GetIndexedProperty(object target, string name, int index)
+		{
+			if (target == null)
+			{
+				return null;
+			}
+			try
+			{
+				return target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target,
+					new object[] { index });
+			}
+			catch
+			{
+				return null;
+			}
+		}
+
+		private static string GetStringProperty(object target, string name)
+		{
+			object value = GetProperty(target, name);
+			return value == null ? string.Empty : Convert.ToString(value, CultureInfo.InvariantCulture);
+		}
+
+		private static int ToInt(object value)
+		{
+			if (value == null)
+			{
+				return 0;
+			}
+			try
+			{
+				return Convert.ToInt32(value, CultureInfo.InvariantCulture);
+			}
+			catch
+			{
+				return 0;
+			}
+		}
+
+		private static IntPtr ToIntPtr(object value)
+		{
+			long raw = 0;
+			try
+			{
+				raw = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+			}
+			catch
+			{
+				raw = 0;
+			}
+			return raw == 0 ? IntPtr.Zero : new IntPtr(raw);
+		}
+
+		private static void Release(object value)
+		{
+			try
+			{
+				if (value != null && Marshal.IsComObject(value))
+				{
+					Marshal.ReleaseComObject(value);
+				}
+			}
+			catch
+			{
+				// 释放失败不影响页码读取。
+			}
+		}
+
+		private static object GetActiveObjectByClsid(Guid clsid)
+		{
+			object instance;
+			return GetActiveObjectNative(ref clsid, IntPtr.Zero, out instance) == 0 ? instance : null;
+		}
+
+		private static object CreateInstanceByClsid(Guid clsid)
+		{
+			object instance;
+			Guid iid = new Guid("00000000-0000-0000-C000-000000000046");
+			return CoCreateInstance(ref clsid, IntPtr.Zero, 4, ref iid, out instance) == 0 ? instance : null;
+		}
+
+		[DllImport("ole32.dll", CharSet = CharSet.Unicode)]
+		private static extern int CLSIDFromProgID(string progId, out Guid clsid);
+
+		[DllImport("oleaut32.dll", PreserveSig = true)]
+		private static extern int GetActiveObjectNative(ref Guid clsid, IntPtr reserved,
+			[MarshalAs(UnmanagedType.IUnknown)] out object instance);
+
+		[DllImport("ole32.dll", PreserveSig = true)]
+		private static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint context,
+			ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object instance);
 
 		[DllImport("user32.dll")]
 		private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc,

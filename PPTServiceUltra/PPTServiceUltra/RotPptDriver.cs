@@ -265,11 +265,13 @@ namespace PPTServiceUltra
 					RaiseShowEndIfNeeded();
 				}
 				TryBindBestApplication();
-				if (_app == null && TryWindowOnlyFallback(wpsShowHwnd))
+				if (_app == null)
 				{
+					TryWindowOnlyFallback(wpsShowHwnd);
 					return;
 				}
-				return;
+				// 绑定成功后继续走同一 tick 的放映探测，避免 Office→WPS→Office 时
+				// 因「绑定后直接 return」错过 ShowBegin。
 			}
 
 			// 当前演示文稿被换掉（打开其它文件或关闭）时先收尾，再重新绑定。
@@ -311,8 +313,8 @@ namespace PPTServiceUltra
 			// 这里不能发 ShowEnd：PptOperator 会在自动模式下借机把通道切回 COM。
 			if (_windowOnlyShowing)
 			{
+				// 从窗口态交回正常 ROT：保持 IsShowing，避免 ShowBegin/ShowEnd 抖动。
 				_windowOnlyShowing = false;
-				_isShowing = false;
 			}
 
 			object window = GetProperty(_presentation, "SlideShowWindow");
@@ -465,13 +467,16 @@ namespace PPTServiceUltra
 				if (AreSameComObject(best, _app))
 				{
 					SafeRelease(best);
+					RefreshBoundApplication();
 					_needRebind = false;
 					return;
 				}
-				// 绑定对象相同优先级但 ROT 包装不同：保留旧绑定，避免无谓重建。
+				// 绑定对象相同优先级但 ROT 包装不同：保留旧绑定，但要刷新演示文稿上下文，
+				// 否则跨软件切换后 _presentation 仍是旧对象，后面会误判为无放映。
 				if (bestRank <= boundRank && IsCurrentPresentationReadable())
 				{
 					SafeRelease(best);
+					RefreshBoundApplication();
 					_needRebind = false;
 					return;
 				}
@@ -492,6 +497,21 @@ namespace PPTServiceUltra
 				Collection.PptVersionManager.UpdatePptApplicationInfo(appPath, appVersion);
 			}
 			Log.WriteDebug("RotPptDriver bound application, rank=" + bestRank);
+		}
+
+		private void RefreshBoundApplication()
+		{
+			if (_app == null)
+			{
+				return;
+			}
+			object active = GetProperty(_app, "ActivePresentation");
+			if (active != null)
+			{
+				_presentation = SafeReplace(_presentation, active);
+			}
+			ProcessHelper.UpdatePptVersionFromApplication(
+				GetStringProperty(_app, "Path"), GetStringProperty(_app, "Version"));
 		}
 
 		private bool IsCurrentPresentationReadable()
@@ -1250,6 +1270,10 @@ namespace PPTServiceUltra
 			_slidesCount = 0;
 			_currentPage = 0;
 			_hadShowWindow = false;
+			_showWindowGone = false;
+			_windowOnlyShowing = false;
+			_needRebind = false;
+			_isShowing = false;
 			_lastActivity = DateTime.MinValue;
 
 			GC.Collect();
