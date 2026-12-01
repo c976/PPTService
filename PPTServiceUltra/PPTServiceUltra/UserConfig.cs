@@ -378,7 +378,9 @@ namespace PPTServiceUltra
 			{
 				return "None";
 			}
-			return PptVersionManager.IsOffice2016OrLater ? "Bottom" : "Sides";
+			// Default：以当前这场放映的真实进程为准（Office 2016+ 底部，其余两侧）。
+			// 不再直接读全局版本状态，避免 Office→WPS→Office 后被旧通道状态污染。
+			return ProcessHelper.IsShowOffice2016OrLater() ? "Bottom" : "Sides";
 		}
     }
 }

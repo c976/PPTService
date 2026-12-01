@@ -38,11 +38,11 @@ namespace PPTServiceUltra
 		private DispatcherTimer _pollTimer;
 		private EventHandler _pollHandler;
 		private object _app;
+		private readonly List<object> _apps = new List<object>();
 		private object _presentation;
 		private object _slideShowWindow;
 		private bool _started;
 		private bool _isShowing;
-		private bool _needRebind;
 		private int _slidesCount = 1;
 		private int _currentPage = 1;
 		private IntPtr _hwnd;
@@ -152,48 +152,100 @@ namespace PPTServiceUltra
 			ReleaseBinding();
 		}
 
+		private DateTime _lastBindTime = DateTime.MinValue;
+
+		/// <summary>
+		/// 已经绑到对象、但一段时间内看不到任何放映窗口时重新绑定：
+		/// 处理「先 Office 后 WPS」这类应用切换场景。
+		/// </summary>
+		private bool ShouldRebind()
+		{
+			if (_apps.Count == 0)
+			{
+				return false;
+			}
+			if ((DateTime.Now - _lastBindTime).TotalSeconds < 3.0)
+			{
+				return false;
+			}
+			foreach (object candidate in _apps)
+			{
+				// 这里只判断有没有放映窗口，不释放返回对象（RCW 可能被后续逻辑复用）。
+				if (GetSlideShowWindow(candidate) != null)
+				{
+					return false;
+				}
+			}
+			return ProcessHelper.HasPowerPointProcess() || ProcessHelper.HasWppProcess();
+		}
+
 		private void PollOnce()
 		{
 			if (!_started)
 			{
 				return;
 			}
-			if (_app == null || _needRebind)
+			if (_apps.Count == 0 || ShouldRebind())
 			{
-				if (!BindApplication())
+				// 重新绑定只追加新对象，不释放旧 RCW（同一 COM 身份共享计数，
+				// 提前 Release 会导致后续访问报"COM 对象已分离"）。
+				BindApplications();
+				_lastBindTime = DateTime.Now;
+			}
+
+			// 参照 Pinco：Office 与 WPS 各自独立持有 dispatch，放映状态以
+			// SlideShowWindows 为准。谁有放映窗口就用谁，避免绑错应用。
+			object activeApp = null;
+			object window = null;
+			foreach (object candidate in _apps)
+			{
+				object candidateWindow = GetSlideShowWindow(candidate);
+				if (candidateWindow != null)
+				{
+					activeApp = candidate;
+					window = candidateWindow;
+					break;
+				}
+			}
+			if (activeApp == null || window == null)
+			{
+				// COM 拿不到放映窗口时（Pinco 同款兜底），用放映窗口检测兜住显示，
+				// 页码仍是 1/1，但不会出现"COM增强通道完全没反应"的情况。
+				IntPtr fallbackHwnd = ProcessHelper.FindSlideShowWindow();
+				if (fallbackHwnd == IntPtr.Zero)
 				{
 					RaiseShowEndIfNeeded();
+					_slideShowWindow = null;
 					return;
 				}
-				_needRebind = false;
-			}
-
-			object active = GetProperty(_app, "ActivePresentation");
-			if (active == null)
-			{
-				active = _presentation;
-			}
-			if (active == null)
-			{
-				_needRebind = true;
-				RaiseShowEndIfNeeded();
+				ProcessHelper.SetCurrentShowProcessPathByWindow(fallbackHwnd);
+				if (!_isShowing)
+				{
+					_isShowing = true;
+					_hwnd = fallbackHwnd;
+					if (ShowBegin != null)
+					{
+						ShowBegin(this, EventArgs.Empty);
+					}
+				}
 				return;
 			}
-			_presentation = active;
-
-			object window = GetSlideShowWindow();
-			if (window == null)
-			{
-				RaiseShowEndIfNeeded();
-				SafeReplaceWindow(null);
-				return;
-			}
+			_app = activeApp;
+			// 反射取到的 RCW 与 Application 的 RCW 共享身份，不能随手 Release，
+			// 否则后续再取同一对象会报"COM 对象已分离"。这里只替换引用。
 			_slideShowWindow = window;
+
+			object presentation = GetProperty(window, "Presentation");
+			if (presentation != null)
+			{
+				_presentation = presentation;
+			}
 
 			IntPtr hwnd = ToIntPtr(GetProperty(window, "HWND"));
 			if (hwnd != IntPtr.Zero)
 			{
 				_hwnd = hwnd;
+				ProcessHelper.SetCurrentShowProcessPathByWindow(hwnd);
 			}
 
 			int total = GetSlidesCount(_presentation);
@@ -223,9 +275,10 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
-		/// 依次尝试 WPS 与 Office 的 ProgID；谁持有演示文稿就用谁，WPS 优先于 Office。
+		/// 参照 Pinco：Office 与 WPS 各自绑定一个 Application 缓存，
+		/// 逐个尝试 ProgID / CLSID / CoCreateInstance，全部保留而不是命中一个就停。
 		/// </summary>
-		private bool BindApplication()
+		private void BindApplications()
 		{
 			List<Guid> tried = new List<Guid>();
 			foreach (string progId in ApplicationProgIds)
@@ -234,11 +287,7 @@ namespace PPTServiceUltra
 				try
 				{
 					app = Marshal.GetActiveObject(progId);
-					if (TryAcceptApplication(app))
-					{
-						return true;
-					}
-					SafeRelease(app);
+					AcceptApplication(app);
 				}
 				catch
 				{
@@ -250,11 +299,7 @@ namespace PPTServiceUltra
 				{
 					tried.Add(clsid);
 					app = GetActiveObjectByClsid(clsid);
-					if (TryAcceptApplication(app))
-					{
-						return true;
-					}
-					SafeRelease(app);
+					AcceptApplication(app);
 				}
 			}
 
@@ -276,60 +321,92 @@ namespace PPTServiceUltra
 				}
 				tried.Add(clsid);
 				object app = GetActiveObjectByClsid(clsid);
-				if (TryAcceptApplication(app))
-				{
-					return true;
-				}
-				SafeRelease(app);
+				AcceptApplication(app);
 
 				// Pinco 同款兜底：不把 LocalServer32 读取当作 CoCreateInstance 前置条件。
-				// 仅在演示进程存在时创建，避免空闲状态反复拉起 PowerPoint/WPS。
-				if (ProcessHelper.HasPowerPointProcess() || ProcessHelper.HasWppProcess())
+				// 只在对应软件的进程确实在跑时才创建，避免凭空拉起 PowerPoint / WPS。
+				if (IsSoftwareRunning(clsid))
 				{
 					app = CreateInstanceByClsid(clsid);
-					if (TryAcceptApplication(app))
-					{
-						return true;
-					}
-					SafeRelease(app);
+					AcceptApplication(app);
 				}
 			}
-			return false;
 		}
 
-		private bool TryAcceptApplication(object app)
+		private static bool IsSoftwareRunning(Guid clsid)
+		{
+			string text = clsid.ToString("B");
+			if (text.Equals("{91493441-5A91-11CF-8700-00AA0060263B}", StringComparison.OrdinalIgnoreCase))
+			{
+				return ProcessHelper.HasPowerPointProcess();
+			}
+			return ProcessHelper.HasWppProcess();
+		}
+
+		private void AcceptApplication(object app)
 		{
 			if (app == null)
 			{
-				return false;
+				return;
 			}
+			// 参照 Pinco：Application 对象本身就要缓存下来，放映状态另外用
+			// SlideShowWindows 判定。WPS 空壳对象里 ActivePresentation 可能为空，
+			// 如果这里一并拒绝，就永远绑不上，表现为"COM增强通道完全没反应"。
+			if (ContainsSameApp(app))
+			{
+				// 同一 COM 身份的 RCW 不能在这里 Release：会和缓存里的 RCW 共享计数，
+				// 提前释放会导致后续访问报"COM 对象已分离"。直接丢弃即可。
+				return;
+			}
+			_apps.Add(app);
+			Log.WriteDebug("ComPlus bound application: " + GetStringProperty(app, "Name") +
+				" path=" + GetStringProperty(app, "Path"));
+
 			object presentation = GetProperty(app, "ActivePresentation");
-			if (presentation == null)
+			if (presentation != null)
 			{
-				// WPS / 部分 Office 状态下 ActivePresentation 为空，但 SlideShowWindows 仍可用。
-				object windows = GetProperty(app, "SlideShowWindows");
-				int count = ToInt(GetProperty(windows, "Count"));
-				if (count > 0)
-				{
-					object window = GetIndexedProperty(windows, "Item", 1) ??
-						GetIndexedProperty(windows, string.Empty, 1);
-					if (window != null)
-					{
-						presentation = GetProperty(window, "Presentation");
-						SafeRelease(window);
-					}
-				}
-				SafeRelease(windows);
+				_presentation = presentation;
 			}
-			if (presentation == null)
-			{
-				return false;
-			}
-			_app = app;
-			_presentation = presentation;
 			ProcessHelper.UpdatePptVersionFromApplication(
 				GetStringProperty(app, "Path"), GetStringProperty(app, "Version"));
-			return true;
+		}
+
+		private bool ContainsSameApp(object app)
+		{
+			foreach (object existing in _apps)
+			{
+				IntPtr left = IntPtr.Zero;
+				IntPtr right = IntPtr.Zero;
+				try
+				{
+					if (!Marshal.IsComObject(existing) || !Marshal.IsComObject(app))
+					{
+						continue;
+					}
+					left = Marshal.GetIUnknownForObject(existing);
+					right = Marshal.GetIUnknownForObject(app);
+					if (left == right)
+					{
+						return true;
+					}
+				}
+				catch
+				{
+					// 比较失败按不同对象处理。
+				}
+				finally
+				{
+					if (left != IntPtr.Zero)
+					{
+						Marshal.Release(left);
+					}
+					if (right != IntPtr.Zero)
+					{
+						Marshal.Release(right);
+					}
+				}
+			}
+			return false;
 		}
 
 		private static object GetActiveObjectByClsid(Guid clsid)
@@ -411,20 +488,17 @@ namespace PPTServiceUltra
 			return string.Empty;
 		}
 
-		private object GetSlideShowWindow()
+		private object GetSlideShowWindow(object app)
 		{
-			object window = GetProperty(_presentation, "SlideShowWindow");
-			if (window != null)
-			{
-				return window;
-			}
-			object windows = GetProperty(_app, "SlideShowWindows");
+			object windows = GetProperty(app, "SlideShowWindows");
 			int count = ToInt(GetProperty(windows, "Count"));
 			if (count <= 0)
 			{
 				return null;
 			}
-			return GetIndexedProperty(windows, "Item", 1) ?? GetIndexedProperty(windows, string.Empty, 1);
+			// 不释放中间 RCW：它们与 Application 的 RCW 共享 COM 身份，
+			// 提前 Release 会出现"COM 对象已分离"。
+			return GetIndexedProperty(windows, "Item", 1);
 		}
 
 		private static int GetSlidesCount(object presentation)
@@ -436,7 +510,14 @@ namespace PPTServiceUltra
 		private static int GetCurrentShowPosition(object window)
 		{
 			object view = GetProperty(window, "View");
-			int page = ToInt(GetProperty(view, "CurrentShowPosition"));
+			// 与 Pinco / ClassroomAnnotation 一致：优先 View.Slide.SlideIndex，
+			// WPS 对 View.CurrentShowPosition 的支持并不稳定。
+			object slide = GetProperty(view, "Slide");
+			int page = ToInt(GetProperty(slide, "SlideIndex"));
+			if (page == 0)
+			{
+				page = ToInt(GetProperty(view, "CurrentShowPosition"));
+			}
 			if (page == 0)
 			{
 				page = ToInt(GetProperty(window, "CurrentShowPosition"));
@@ -452,6 +533,7 @@ namespace PPTServiceUltra
 			}
 			_isShowing = false;
 			_hwnd = IntPtr.Zero;
+			ProcessHelper.ClearCurrentShowProcessPath();
 			if (ShowEnd != null)
 			{
 				ShowEnd(this, EventArgs.Empty);
@@ -511,15 +593,6 @@ namespace PPTServiceUltra
 			return false;
 		}
 
-		private void SafeReplaceWindow(object window)
-		{
-			if (_slideShowWindow != null && window != null && !ReferenceEquals(_slideShowWindow, window))
-			{
-				SafeRelease(_slideShowWindow);
-			}
-			_slideShowWindow = window;
-		}
-
 		private void ReleaseBinding()
 		{
 			if (_slideShowWindow != null)
@@ -532,11 +605,12 @@ namespace PPTServiceUltra
 				SafeRelease(_presentation);
 				_presentation = null;
 			}
-			if (_app != null)
+			foreach (object app in _apps)
 			{
-				SafeRelease(_app);
-				_app = null;
+				SafeRelease(app);
 			}
+			_apps.Clear();
+			_app = null;
 		}
 
 		private static object GetProperty(object target, string name)

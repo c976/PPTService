@@ -202,6 +202,9 @@ namespace PPTServiceUltra
 			}
 			_hadShowWindow = true;
 			_hwnd = hwnd;
+			// 先记住本场放映属于哪个程序，再更新版本信息：
+			// 翻页按钮布局（底部/两侧）以这个真实进程为准，不受上一场残留状态影响。
+			ProcessHelper.SetCurrentShowProcessPathByWindow(hwnd);
 			if (_isShowing)
 			{
 				return;
@@ -220,6 +223,7 @@ namespace PPTServiceUltra
 			}
 			_isShowing = false;
 			_hwnd = IntPtr.Zero;
+			ProcessHelper.ClearCurrentShowProcessPath();
 			ShowEnd?.Invoke(this, EventArgs.Empty);
 		}
 

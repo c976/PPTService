@@ -400,6 +400,8 @@ namespace PPTServiceUltra
 			if (!string.IsNullOrWhiteSpace(wpsPath))
 			{
 				Collection.PptVersionManager.UpdatePptApplicationInfo(wpsPath, string.Empty);
+				// 记住本场是 WPS 放映，翻页按钮走两侧布局。
+				ProcessHelper.SetCurrentShowProcessPath(wpsPath);
 			}
 			_windowOnlyShowing = true;
 			_pptFilePath = string.Empty;
@@ -419,6 +421,16 @@ namespace PPTServiceUltra
 			_slidesCount = GetSlidesCount(_presentation);
 			_currentPage = GetCurrentPage(_slideShowWindow);
 			_hwnd = ResolveShowWindowHandle();
+			// 翻页按钮布局以本场放映的真实进程为准：能拿到放映窗口就用窗口进程，
+			// 拿不到才退回绑定对象的可执行文件路径。
+			if (_hwnd != IntPtr.Zero)
+			{
+				ProcessHelper.SetCurrentShowProcessPathByWindow(_hwnd);
+			}
+			else
+			{
+				ProcessHelper.SetCurrentShowProcessPath(GetStringProperty(_app, "Path"));
+			}
 			if (_slidesCount <= 0)
 			{
 				// 连页数都拿不到，说明这不是一场真正可用的放映，下个 tick 再试。
@@ -448,6 +460,7 @@ namespace PPTServiceUltra
 			_isShowing = false;
 			_currentPage = 0;
 			_hwnd = IntPtr.Zero;
+			ProcessHelper.ClearCurrentShowProcessPath();
 			ShowEnd?.Invoke(this, EventArgs.Empty);
 			Log.WriteDebug("RotPptDriver ShowEnd");
 		}

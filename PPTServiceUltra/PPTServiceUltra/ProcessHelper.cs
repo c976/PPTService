@@ -417,6 +417,95 @@ namespace PPTServiceUltra
 			PptVersionManager.UpdatePptApplicationInfo(appPath, appVersion);
 		}
 
+		// 当前这场放映所属进程的可执行文件路径：由各驱动在命中放映窗口时写入，
+		// 供翻页按钮布局判断使用（Office → 底部，WPS → 两侧）。
+		private static string _currentShowProcessPath = string.Empty;
+
+		public static void SetCurrentShowProcessPathByWindow(IntPtr hwnd)
+		{
+			if (hwnd == IntPtr.Zero)
+			{
+				return;
+			}
+			try
+			{
+				uint pid;
+				GetWindowThreadProcessId(hwnd, out pid);
+				if (pid == 0)
+				{
+					return;
+				}
+				using (Process process = Process.GetProcessById((int)pid))
+				{
+					_currentShowProcessPath = process.MainModule.FileName;
+				}
+			}
+			catch
+			{
+				// 取不到时保留上一次结果。
+			}
+		}
+
+		public static void SetCurrentShowProcessPath(string path)
+		{
+			if (!string.IsNullOrWhiteSpace(path))
+			{
+				_currentShowProcessPath = path;
+			}
+		}
+
+		public static string GetCurrentShowProcessPath()
+		{
+			return _currentShowProcessPath;
+		}
+
+		/// <summary>放映结束时清掉当前放映进程，避免影响下一场。</summary>
+		public static void ClearCurrentShowProcessPath()
+		{
+			_currentShowProcessPath = string.Empty;
+		}
+
+		/// <summary>
+		/// 当前这场放映是否是 Office 2016 及以上（决定翻页按钮在底部还是两侧）。
+		/// 以「放映窗口所属进程」为准，不再依赖可能被其它通道覆盖的全局版本状态。
+		/// </summary>
+		public static bool IsShowOffice2016OrLater()
+		{
+			try
+			{
+				string path = GetCurrentShowProcessPath();
+				if (string.IsNullOrWhiteSpace(path))
+				{
+					path = GetSlideShowProcessPath();
+				}
+				if (!string.IsNullOrWhiteSpace(path))
+				{
+					string lower = path.ToLowerInvariant();
+					if (lower.Contains("powerpoint") || lower.Contains("microsoft"))
+					{
+						string version = GetPowerPointVersionInfo(path);
+						if (!string.IsNullOrWhiteSpace(version))
+						{
+							int major;
+							if (int.TryParse(version.Split('.')[0], out major))
+							{
+								return major >= 16;
+							}
+							return true;
+						}
+						return true;
+					}
+					// WPS 放映：两侧布局。
+					return false;
+				}
+			}
+			catch
+			{
+				// 取不到进程时回退到全局状态。
+			}
+			return PptVersionManager.IsOffice2016OrLater;
+		}
+
 		/// <summary>
 		/// ROT窗口检测 / 窗口事件检测共用的版本识别：以真实放映窗口进程为准。
 		/// </summary>
