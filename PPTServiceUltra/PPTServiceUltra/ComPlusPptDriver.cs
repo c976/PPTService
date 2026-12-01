@@ -171,6 +171,10 @@ namespace PPTServiceUltra
 			object active = GetProperty(_app, "ActivePresentation");
 			if (active == null)
 			{
+				active = _presentation;
+			}
+			if (active == null)
+			{
 				_needRebind = true;
 				RaiseShowEndIfNeeded();
 				return;
@@ -300,6 +304,23 @@ namespace PPTServiceUltra
 				return false;
 			}
 			object presentation = GetProperty(app, "ActivePresentation");
+			if (presentation == null)
+			{
+				// WPS / 部分 Office 状态下 ActivePresentation 为空，但 SlideShowWindows 仍可用。
+				object windows = GetProperty(app, "SlideShowWindows");
+				int count = ToInt(GetProperty(windows, "Count"));
+				if (count > 0)
+				{
+					object window = GetIndexedProperty(windows, "Item", 1) ??
+						GetIndexedProperty(windows, string.Empty, 1);
+					if (window != null)
+					{
+						presentation = GetProperty(window, "Presentation");
+						SafeRelease(window);
+					}
+				}
+				SafeRelease(windows);
+			}
 			if (presentation == null)
 			{
 				return false;

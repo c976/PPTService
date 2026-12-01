@@ -181,7 +181,7 @@ namespace PPTServiceUltra
 				return;
 			}
 			_currentPage = 1;
-			ProcessHelper.UpdatePptVersionFromSlideShowWindow(hwnd);
+			ProcessHelper.UpdatePptVersionFromSlideShowProcess();
 			_isShowing = true;
 			ShowBegin?.Invoke(this, EventArgs.Empty);
 		}
