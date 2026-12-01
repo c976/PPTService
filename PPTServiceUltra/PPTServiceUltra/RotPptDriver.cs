@@ -248,7 +248,9 @@ namespace PPTServiceUltra
 
 			// 先让正常 ROT 通道优先：831 及之前 WPS ROT 可绑定时，笔、橡皮、结束放映
 			// 都依赖这条通道。窗口态只是 ROT 拿不到放映信息时的兜底，不能反过来抢先。
-			IntPtr wpsShowHwnd = ProcessHelper.FindWpsSlideShowWindow();
+			// 窗口态用通用的放映窗口检测（前台优先），不能只认 WPS：
+			// ROT 绑到 Office 时，WPS 在放映也要能接管。
+			IntPtr wpsShowHwnd = ProcessHelper.FindSlideShowWindow();
 			if (_windowOnlyShowing && wpsShowHwnd == IntPtr.Zero)
 			{
 				MarkShowWindowGoneIfNeeded();
@@ -401,14 +403,19 @@ namespace PPTServiceUltra
 		/// </summary>
 		private void BeginWindowOnlyShow()
 		{
-			// 窗口态没有 ROT 绑定流程，这里必须自己把版本信息标成 WPS；
+			// 窗口态没有 ROT 绑定流程，这里必须自己把版本信息标成对应软件；
 			// 否则上一场 Office 放映留下的 IsOffice2016OrLater 会让翻页按钮停在底部。
-			string wpsPath = ProcessHelper.GetWpsSlideShowProcessPath();
-			if (!string.IsNullOrWhiteSpace(wpsPath))
+			// 以本场放映窗口所属进程为准：WPS → 两侧，Office → 底部。
+			string showPath = ProcessHelper.GetSlideShowProcessPathByWindow(_hwnd);
+			if (string.IsNullOrWhiteSpace(showPath))
 			{
-				Collection.PptVersionManager.UpdatePptApplicationInfo(wpsPath, string.Empty);
-				// 记住本场是 WPS 放映，翻页按钮走两侧布局。
-				ProcessHelper.SetCurrentShowProcessPath(wpsPath);
+				showPath = ProcessHelper.GetWpsSlideShowProcessPath();
+			}
+			if (!string.IsNullOrWhiteSpace(showPath))
+			{
+				Collection.PptVersionManager.UpdatePptApplicationInfo(showPath, string.Empty);
+				// 记住本场是哪个软件在放映，翻页按钮据此选择底部/两侧。
+				ProcessHelper.SetCurrentShowProcessPath(showPath);
 			}
 			_windowOnlyShowing = true;
 			_pptFilePath = string.Empty;

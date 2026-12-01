@@ -144,6 +144,16 @@ namespace PPTServiceUltra
 					return IntPtr.Zero;
 				}
 
+				// 前台优先：WPS 放映时前台窗口就是它，而它的标题/类名往往不含「放映」，
+				// 只靠枚举匹配会一个都找不到，导致 ROT 的窗口态兜底永远不生效。
+				IntPtr foreground = WindowsApi.GetForegroundWindow();
+				uint foregroundPid;
+				GetWindowThreadProcessId(foreground, out foregroundPid);
+				if (wpsPids.Contains(foregroundPid) && IsSlideShowWindowHandle(foreground))
+				{
+					return foreground;
+				}
+
 				IntPtr found = IntPtr.Zero;
 				EnumWindows(delegate(IntPtr handle, IntPtr parameter)
 				{
@@ -300,8 +310,9 @@ namespace PPTServiceUltra
 			{
 				return true;
 			}
-			return IsFullScreenSlideShowWindow(handle) &&
-				(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
+			// 前台窗口属于演示程序且铺满显示器：直接判定为放映窗口。
+			// WPS 放映窗口标题/类名常常不含「放映」，只靠字面匹配会漏判。
+			return IsFullScreenSlideShowWindow(handle);
 		}
 
 		/// <summary>
@@ -490,9 +501,19 @@ namespace PPTServiceUltra
 
 		public static void SetCurrentShowProcessPathByWindow(IntPtr hwnd)
 		{
+			string path = GetSlideShowProcessPathByWindow(hwnd);
+			if (!string.IsNullOrWhiteSpace(path))
+			{
+				_currentShowProcessPath = path;
+			}
+		}
+
+		/// <summary>返回指定窗口所属进程的可执行文件路径；取不到时返回空串。</summary>
+		public static string GetSlideShowProcessPathByWindow(IntPtr hwnd)
+		{
 			if (hwnd == IntPtr.Zero)
 			{
-				return;
+				return string.Empty;
 			}
 			try
 			{
@@ -500,17 +521,18 @@ namespace PPTServiceUltra
 				GetWindowThreadProcessId(hwnd, out pid);
 				if (pid == 0)
 				{
-					return;
+					return string.Empty;
 				}
 				using (Process process = Process.GetProcessById((int)pid))
 				{
-					_currentShowProcessPath = process.MainModule.FileName;
+					return process.MainModule.FileName;
 				}
 			}
 			catch
 			{
-				// 取不到时保留上一次结果。
+				// 取不到时返回空串。
 			}
+			return string.Empty;
 		}
 
 		public static void SetCurrentShowProcessPath(string path)
