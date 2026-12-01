@@ -158,16 +158,16 @@ namespace PPTServiceUltra
 						return true;
 					}
 					int length = GetWindowTextLength(handle);
-					if (length <= 0)
-					{
-						return true;
-					}
-					StringBuilder text = new StringBuilder(length + 1);
+					StringBuilder text = new StringBuilder(Math.Max(1, length + 1));
 					GetWindowText(handle, text, text.Capacity);
 					string title = text.ToString();
-					if (title.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0 ||
-						title.IndexOf("幻灯片放映", StringComparison.Ordinal) >= 0 ||
-						title.IndexOf("放映", StringComparison.Ordinal) >= 0)
+					StringBuilder className = new StringBuilder(256);
+					GetClassName(handle, className, className.Capacity);
+					bool titleMatch = IsSlideShowTitle(title);
+					bool classMatch = IsSlideShowClassName(className.ToString());
+					bool fullScreenMatch = IsFullScreenSlideShowWindow(handle) &&
+						(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
+					if (titleMatch || classMatch || fullScreenMatch)
 					{
 						found = handle;
 					}
@@ -182,9 +182,73 @@ namespace PPTServiceUltra
 			return IntPtr.Zero;
 		}
 
+		private static bool IsSlideShowTitle(string title)
+		{
+			if (string.IsNullOrEmpty(title))
+			{
+				return false;
+			}
+			return title.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0 ||
+				title.IndexOf("幻灯片放映", StringComparison.Ordinal) >= 0 ||
+				title.IndexOf("放映", StringComparison.Ordinal) >= 0;
+		}
+
+		private static bool IsSlideShowClassName(string className)
+		{
+			if (string.IsNullOrEmpty(className))
+			{
+				return false;
+			}
+			return className.IndexOf("screenClass", StringComparison.OrdinalIgnoreCase) >= 0 ||
+				className.IndexOf("slide", StringComparison.OrdinalIgnoreCase) >= 0 ||
+				className.IndexOf("show", StringComparison.OrdinalIgnoreCase) >= 0;
+		}
+
+		/// <summary>
+		/// 参考窗口检测方案：窗口矩形接近所在显示器全屏，或为有主窗口 Owner 的全屏弹出窗口。
+		/// 用于 WPS 放映窗口标题不含“放映”但占据整屏的情况。
+		/// </summary>
+		private static bool IsFullScreenSlideShowWindow(IntPtr handle)
+		{
+			try
+			{
+				Rect windowRect;
+				if (!GetWindowRect(handle, out windowRect))
+				{
+					return false;
+				}
+				int width = windowRect.Right - windowRect.Left;
+				int height = windowRect.Bottom - windowRect.Top;
+				if (width <= 0 || height <= 0)
+				{
+					return false;
+				}
+				IntPtr monitor = MonitorFromWindow(handle, MonitorDefaultToNearest);
+				if (monitor == IntPtr.Zero)
+				{
+					return false;
+				}
+				MonitorInfo info = new MonitorInfo();
+				info.Size = Marshal.SizeOf(typeof(MonitorInfo));
+				if (!GetMonitorInfo(monitor, ref info))
+				{
+					return false;
+				}
+				int monitorWidth = info.Monitor.Right - info.Monitor.Left;
+				int monitorHeight = info.Monitor.Bottom - info.Monitor.Top;
+				return monitorWidth > 0 && monitorHeight > 0 &&
+					width >= monitorWidth * 0.9 && height >= monitorHeight * 0.9;
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
 		/// <summary>
 		/// 返回任意演示程序（PowerPoint / WPS）的放映窗口句柄；没有时返回 IntPtr.Zero。
-		/// 放映窗口的 MainWindowHandle 常为 0，所以枚举所有顶层窗口并按标题匹配。
+		/// 放映窗口的 MainWindowHandle 常为 0，所以枚举所有顶层窗口：标题、窗口类、
+		/// 全屏矩形 Owner 三者任一命中即认为是放映窗口。
 		/// </summary>
 		public static IntPtr FindSlideShowWindow()
 		{
@@ -220,16 +284,16 @@ namespace PPTServiceUltra
 						return true;
 					}
 					int length = GetWindowTextLength(handle);
-					if (length <= 0)
-					{
-						return true;
-					}
-					StringBuilder text = new StringBuilder(length + 1);
+					StringBuilder text = new StringBuilder(Math.Max(1, length + 1));
 					GetWindowText(handle, text, text.Capacity);
 					string title = text.ToString();
-					if (title.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0 ||
-						title.IndexOf("幻灯片放映", StringComparison.Ordinal) >= 0 ||
-						title.IndexOf("放映", StringComparison.Ordinal) >= 0)
+					StringBuilder className = new StringBuilder(256);
+					GetClassName(handle, className, className.Capacity);
+					bool titleMatch = IsSlideShowTitle(title);
+					bool classMatch = IsSlideShowClassName(className.ToString());
+					bool fullScreenMatch = IsFullScreenSlideShowWindow(handle) &&
+						(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
+					if (titleMatch || classMatch || fullScreenMatch)
 					{
 						found = handle;
 					}
@@ -408,6 +472,27 @@ namespace PPTServiceUltra
 
 		private delegate bool EnumWindowsProc(IntPtr handle, IntPtr parameter);
 
+		[StructLayout(LayoutKind.Sequential)]
+		private struct Rect
+		{
+			public int Left;
+			public int Top;
+			public int Right;
+			public int Bottom;
+		}
+
+		[StructLayout(LayoutKind.Sequential)]
+		private struct MonitorInfo
+		{
+			public int Size;
+			public Rect Monitor;
+			public Rect WorkArea;
+			public uint Flags;
+		}
+
+		private const uint MonitorDefaultToNearest = 2;
+		private const uint GwOwner = 4;
+
 		[DllImport("user32.dll")]
 		private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
 
@@ -416,6 +501,21 @@ namespace PPTServiceUltra
 
 		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
 		private static extern int GetWindowText(IntPtr handle, StringBuilder text, int maxCount);
+
+		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+		private static extern int GetClassName(IntPtr handle, StringBuilder className, int maxCount);
+
+		[DllImport("user32.dll")]
+		private static extern IntPtr GetWindow(IntPtr handle, uint command);
+
+		[DllImport("user32.dll")]
+		private static extern bool GetWindowRect(IntPtr handle, out Rect rect);
+
+		[DllImport("user32.dll")]
+		private static extern IntPtr MonitorFromWindow(IntPtr handle, uint flags);
+
+		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+		private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
 
 		public static void TryKillWppProcess()
 		{

@@ -296,6 +296,9 @@ namespace PPTServiceUltra
 
 		public void Initialize()
 		{
+			// 启动时就按用户配置选择通道，避免强制 WinEvent / ROT 时仍先启动 COM
+			// 而产生无意义的 RPC_E_CALL_REJECTED 日志（MainWindow 随后 ApplyCurrent 幂等）。
+			_mode = UserConfig.NormalizeInvokeMode(UserConfigManager.Load().PptInvokeMode);
 			_initialized = true;
 			if (DebugMode.IsEnabled)
 			{
