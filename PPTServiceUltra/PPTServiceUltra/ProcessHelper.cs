@@ -411,6 +411,41 @@ namespace PPTServiceUltra
 			PptVersionManager.UpdatePptApplicationInfo(path, version);
 		}
 
+		/// <summary>
+		/// 用驱动实际命中的放映窗口句柄识别版本，避免二次枚举时命中别的演示程序窗口
+		/// （Office/WPS 共存时尤其容易把 Office 放映识别成 WPS 后台窗口）。
+		/// </summary>
+		public static void UpdatePptVersionFromSlideShowWindow(IntPtr hwnd)
+		{
+			if (hwnd == IntPtr.Zero)
+			{
+				return;
+			}
+			try
+			{
+				uint pid;
+				GetWindowThreadProcessId(hwnd, out pid);
+				if (pid == 0)
+				{
+					return;
+				}
+				using (Process process = Process.GetProcessById((int)pid))
+				{
+					string path = process.MainModule.FileName;
+					string version = GetPowerPointVersionInfo(path);
+					if (string.IsNullOrWhiteSpace(version))
+					{
+						version = GetSlideShowProcessVersionInfo();
+					}
+					PptVersionManager.UpdatePptApplicationInfo(path, version);
+				}
+			}
+			catch
+			{
+				// 取进程路径失败时保留上次识别结果。
+			}
+		}
+
 		/// <summary>返回 WPS 放映窗口所属进程的可执行文件路径；取不到时返回 null。</summary>
 		public static string GetWpsSlideShowProcessPath()
 		{
