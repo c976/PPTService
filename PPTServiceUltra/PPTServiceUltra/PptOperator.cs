@@ -29,6 +29,8 @@ namespace PPTServiceUltra
 		private string _mode = UserConfig.InvokeModeAuto;
 		// 放映中改调用方式时暂存，放映结束再真正切换；避免"配置已保存但通道没换"。
 		private string _pendingMode;
+		// 当前实际生效的通道名：用于判断是否真的需要重启驱动。
+		private string _currentChannel = string.Empty;
 		private bool _initialized;
 		private bool _switching;
 		private DispatcherTimer _fallbackTimer;
@@ -205,7 +207,13 @@ namespace PPTServiceUltra
 			}
 			_pendingMode = null;
 			_mode = normalized;
-			SwitchChannel(ResolveChannel());
+			// 目标通道与当前一致时不重启驱动：否则改主题等无关设置也会重置通道，
+			// 抢走焦点并让下拉框难以操作。
+			string target = ResolveChannel();
+			if (target != _currentChannel)
+			{
+				SwitchChannel(target);
+			}
 			StartFallbackWatchdog();
 		}
 
@@ -291,6 +299,7 @@ namespace PPTServiceUltra
 			{
 				_autoStageDeadline = DateTime.Now.AddSeconds(5.0);
 			}
+			_currentChannel = channel;
 			_active.Initialize();
 		}
 

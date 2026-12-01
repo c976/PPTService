@@ -269,14 +269,98 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
+		/// 判断某个顶层窗口是否属于演示程序（PowerPoint / WPS / 统一 WPS 进程）。
+		/// </summary>
+		private static bool IsPresentationProcessId(uint pid)
+		{
+			if (pid == 0)
+			{
+				return false;
+			}
+			try
+			{
+				using (Process process = Process.GetProcessById((int)pid))
+				{
+					string name = process.ProcessName.ToLowerInvariant();
+					return name == PptSimplifyName || name == WppSimplifyName || name == WpsSimplifyName;
+				}
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
+		/// <summary>
+		/// 判断某个顶层窗口是否是放映窗口（严格标题 / screenClass / 全屏）。
+		/// </summary>
+		private static bool IsSlideShowWindowHandle(IntPtr handle)
+		{
+			if (handle == IntPtr.Zero || !WindowsApi.IsWindowVisible(handle))
+			{
+				return false;
+			}
+			uint pid;
+			GetWindowThreadProcessId(handle, out pid);
+			if (!IsPresentationProcessId(pid))
+			{
+				return false;
+			}
+			int length = GetWindowTextLength(handle);
+			StringBuilder text = new StringBuilder(Math.Max(1, length + 1));
+			GetWindowText(handle, text, text.Capacity);
+			string title = text.ToString();
+			StringBuilder className = new StringBuilder(256);
+			GetClassName(handle, className, className.Capacity);
+			if (IsSlideShowTitle(title) || IsSlideShowClassName(className.ToString()))
+			{
+				return true;
+			}
+			return IsFullScreenSlideShowWindow(handle) && !IsExcludedWindowTitle(title) &&
+				(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
+		}
+
+		/// <summary>
+		/// 当前前台窗口所属演示程序的可执行文件路径；前台不是放映窗口时返回空串。
+		/// WPS 与 Office 同时打开时，前台那个才是真正在放映的程序。
+		/// </summary>
+		public static string GetForegroundSlideShowProcessPath()
+		{
+			try
+			{
+				IntPtr foreground = WindowsApi.GetForegroundWindow();
+				if (!IsSlideShowWindowHandle(foreground))
+				{
+					return string.Empty;
+				}
+				uint pid;
+				GetWindowThreadProcessId(foreground, out pid);
+				using (Process process = Process.GetProcessById((int)pid))
+				{
+					return process.MainModule.FileName;
+				}
+			}
+			catch
+			{
+				return string.Empty;
+			}
+		}
+
+		/// <summary>
 		/// 返回任意演示程序（PowerPoint / WPS）的放映窗口句柄；没有时返回 IntPtr.Zero。
-		/// 放映窗口的 MainWindowHandle 常为 0，所以枚举所有顶层窗口：标题、窗口类、
-		/// 全屏矩形 Owner 三者任一命中即认为是放映窗口。
+		/// 多软件共存时优先返回前台的那个放映窗口，避免取到另一个软件的窗口。
 		/// </summary>
 		public static IntPtr FindSlideShowWindow()
 		{
 			try
 			{
+				// 前台优先：WPS 与 Office 同时打开时，只有前台那个才是正在放映的。
+				IntPtr foreground = WindowsApi.GetForegroundWindow();
+				if (IsSlideShowWindowHandle(foreground))
+				{
+					return foreground;
+				}
+
 				HashSet<uint> pptPids = new HashSet<uint>();
 				foreach (string name in new[] { PptSimplifyName, WppSimplifyName, WpsSimplifyName })
 				{
@@ -473,7 +557,12 @@ namespace PPTServiceUltra
 		{
 			try
 			{
-				string path = GetCurrentShowProcessPath();
+				// 优先用前台放映窗口：WPS 与 Office 同时打开时，前台那个才是真正在放映的。
+				string path = GetForegroundSlideShowProcessPath();
+				if (string.IsNullOrWhiteSpace(path))
+				{
+					path = GetCurrentShowProcessPath();
+				}
 				if (string.IsNullOrWhiteSpace(path))
 				{
 					path = GetSlideShowProcessPath();
@@ -481,6 +570,11 @@ namespace PPTServiceUltra
 				if (!string.IsNullOrWhiteSpace(path))
 				{
 					string lower = path.ToLowerInvariant();
+					// WPS 优先判定：WPS 装在带 Microsoft 前缀的目录里也不算 Office。
+					if (lower.Contains("wpp") || lower.Contains("wps") || lower.Contains("kingsoft"))
+					{
+						return false;
+					}
 					if (lower.Contains("powerpoint") || lower.Contains("microsoft"))
 					{
 						string version = GetPowerPointVersionInfo(path);
@@ -495,7 +589,7 @@ namespace PPTServiceUltra
 						}
 						return true;
 					}
-					// WPS 放映：两侧布局。
+					// 其它演示程序按两侧处理。
 					return false;
 				}
 			}

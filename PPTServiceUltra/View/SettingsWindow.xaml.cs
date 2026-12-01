@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using PPTServiceUltra.Collection;
 
@@ -57,6 +58,14 @@ namespace PPTServiceUltra
             AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler(SettingChanged));
             AddHandler(ToggleButton.UncheckedEvent, new RoutedEventHandler(SettingChanged));
             AddHandler(Selector.SelectionChangedEvent, new SelectionChangedEventHandler(SelectionSettingChanged));
+            // 下拉列表是独立 HWND，不会继承本窗口的 Topmost，会被全屏遮罩盖住，
+            // 点击全落在遮罩上导致「要点好几下才弹出来」。这里把弹层提到最前。
+            Loaded += delegate
+            {
+                MakePopupTopmost(PptInvokeModeComboBox);
+                MakePopupTopmost(ThemeComboBox);
+                MakePopupTopmost(PageTurningPositionComboBox);
+            };
             _loading = true;
             try
             {
@@ -74,6 +83,71 @@ namespace PPTServiceUltra
             {
                 SaveAndApply();
             }
+        }
+
+        /// <summary>
+        /// ComboBox 的下拉弹层是独立顶层窗口，不会继承设置窗口的 Topmost，
+        /// 会被全屏半透明遮罩盖住——点击落到遮罩上，表现为「要点好几下才弹出」。
+        /// 这里在弹层打开时把它提到最前，并补一次前台激活。
+        /// </summary>
+        private static void MakePopupTopmost(ComboBox comboBox)
+        {
+            if (comboBox == null)
+            {
+                return;
+            }
+            try
+            {
+                System.Windows.Controls.Primitives.Popup popup =
+                    comboBox.Template.FindName("PART_Popup", comboBox) as System.Windows.Controls.Primitives.Popup;
+                if (popup == null)
+                {
+                    return;
+                }
+                EventHandler opened = delegate
+                {
+                    try
+                    {
+                        IntPtr handle = FindPopupHandle(popup);
+                        if (handle != IntPtr.Zero)
+                        {
+                            // HWND_TOPMOST = -1；SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW = 0x43
+                            WindowsApi.SetWindowPos(handle, new IntPtr(-1), 0, 0, 0, 0, 0x0043);
+                            WindowsApi.SetForegroundWindow(handle);
+                        }
+                    }
+                    catch
+                    {
+                        // 提层失败不影响下拉使用。
+                    }
+                };
+                popup.Opened += opened;
+            }
+            catch
+            {
+                // 模板里没有 PART_Popup 时忽略。
+            }
+        }
+
+        private static IntPtr FindPopupHandle(System.Windows.Controls.Primitives.Popup popup)
+        {
+            try
+            {
+                if (popup.Child == null)
+                {
+                    return IntPtr.Zero;
+                }
+                HwndSource source = PresentationSource.FromVisual(popup.Child) as HwndSource;
+                if (source != null)
+                {
+                    return source.Handle;
+                }
+            }
+            catch
+            {
+                // 弹层还没创建时拿不到句柄。
+            }
+            return IntPtr.Zero;
         }
 
         private void SelectionSettingChanged(object sender, SelectionChangedEventArgs e)
