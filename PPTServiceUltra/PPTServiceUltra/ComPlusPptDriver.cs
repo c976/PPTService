@@ -185,6 +185,19 @@ namespace PPTServiceUltra
 			{
 				return;
 			}
+			try
+			{
+				PollOnceCore();
+			}
+			catch (Exception ex)
+			{
+				// 轮询里的任何异常都不能打死定时器，否则整条通道再也不会更新状态。
+				Log.WriteError("ComPlusPptDriver PollOnce failed: " + ex);
+			}
+		}
+
+		private void PollOnceCore()
+		{
 			if (_apps.Count == 0 || ShouldRebind())
 			{
 				// 重新绑定只追加新对象，不释放旧 RCW（同一 COM 身份共享计数，
@@ -411,15 +424,24 @@ namespace PPTServiceUltra
 
 		private static object GetActiveObjectByClsid(Guid clsid)
 		{
-			object instance;
-			return GetActiveObjectNative(ref clsid, IntPtr.Zero, out instance) == 0 ? instance : null;
+			try
+			{
+				object instance;
+				// oleaut32 的导出名是 GetActiveObject；这里必须显式指定 EntryPoint，
+				// 否则会按方法名去找入口点并抛 EntryPointNotFoundException。
+				return GetActiveObjectByClsIdNative(ref clsid, IntPtr.Zero, out instance) == 0 ? instance : null;
+			}
+			catch
+			{
+				return null;
+			}
 		}
 
 		[DllImport("ole32.dll", CharSet = CharSet.Unicode)]
 		private static extern int CLSIDFromProgID(string progId, out Guid clsid);
 
-		[DllImport("oleaut32.dll", PreserveSig = true)]
-		private static extern int GetActiveObjectNative(ref Guid clsid, IntPtr reserved,
+		[DllImport("oleaut32.dll", EntryPoint = "GetActiveObject", PreserveSig = true)]
+		private static extern int GetActiveObjectByClsIdNative(ref Guid clsid, IntPtr reserved,
 			[MarshalAs(UnmanagedType.IUnknown)] out object instance);
 
 		[DllImport("ole32.dll", PreserveSig = true)]

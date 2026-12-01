@@ -371,7 +371,14 @@ namespace PPTServiceUltra
 		/// </summary>
 		private bool TryWindowOnlyFallback(IntPtr hwnd)
 		{
-			if (hwnd == IntPtr.Zero || (_isShowing && !_windowOnlyShowing))
+			if (hwnd == IntPtr.Zero)
+			{
+				return false;
+			}
+			// 只有「当前绑定的对象自己确实在放映」时才不抢占。
+			// 之前用 _isShowing 判断，导致 Office 放过一场后残留 true，
+			// 接着 WPS 放映时窗口态被拒绝接管 → WPS 完全不显示工具栏。
+			if (_isShowing && !_windowOnlyShowing && GetSlideShowWindowCount(_app) > 0)
 			{
 				return false;
 			}

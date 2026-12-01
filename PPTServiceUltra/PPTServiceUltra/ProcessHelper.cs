@@ -166,7 +166,6 @@ namespace PPTServiceUltra
 					bool titleMatch = IsSlideShowTitle(title);
 					bool classMatch = IsSlideShowClassName(className.ToString());
 					bool fullScreenMatch = IsFullScreenSlideShowWindow(handle) &&
-						!IsExcludedWindowTitle(title) &&
 						(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
 					if (titleMatch || classMatch || fullScreenMatch)
 					{
@@ -183,37 +182,20 @@ namespace PPTServiceUltra
 			return IntPtr.Zero;
 		}
 
-		private static bool IsExcludedWindowTitle(string title)
+		/// <summary>
+		/// 标题匹配沿用 839 版：只要含 Slide Show / 幻灯片放映 / 放映 即算放映窗口。
+		/// 不要求以 WPS/PowerPoint 开头——中文版标题是「幻灯片放映 - 文件名」，
+		/// 要求前缀会导致 Office/WPS 一个都匹配不上。
+		/// </summary>
+		private static bool IsSlideShowTitle(string title)
 		{
 			if (string.IsNullOrEmpty(title))
 			{
 				return false;
 			}
-			return title.IndexOf("Presenter View", StringComparison.OrdinalIgnoreCase) >= 0 ||
-				title.IndexOf("演讲者视图", StringComparison.Ordinal) >= 0 ||
-				title.IndexOf("演示者视图", StringComparison.Ordinal) >= 0 ||
-				title.IndexOf("新建", StringComparison.Ordinal) >= 0 ||
-				title.IndexOf("模板", StringComparison.Ordinal) >= 0 ||
-				title.IndexOf("Template", StringComparison.OrdinalIgnoreCase) >= 0;
-		}
-
-		/// <summary>
-		/// 严格匹配放映标题：PowerPoint/WPS 放映窗口，或 WPS/PowerPoint 前缀 + 放映/播放。
-		/// 不用宽泛的“标题含放映”，避免 WPS 新建/模板窗口误触发。
-		/// </summary>
-		private static bool IsSlideShowTitle(string title)
-		{
-			if (string.IsNullOrEmpty(title) || IsExcludedWindowTitle(title))
-			{
-				return false;
-			}
-			string text = title.Trim();
-			return text.StartsWith("WPS Presentation Slide Show", StringComparison.OrdinalIgnoreCase) ||
-				text.StartsWith("PowerPoint Slide Show", StringComparison.OrdinalIgnoreCase) ||
-				((text.StartsWith("WPS", StringComparison.OrdinalIgnoreCase) ||
-				  text.StartsWith("PowerPoint", StringComparison.OrdinalIgnoreCase)) &&
-				 (text.IndexOf("放映", StringComparison.Ordinal) >= 0 ||
-				  text.IndexOf("播放", StringComparison.Ordinal) >= 0));
+			return title.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0 ||
+				title.IndexOf("幻灯片放映", StringComparison.Ordinal) >= 0 ||
+				title.IndexOf("放映", StringComparison.Ordinal) >= 0;
 		}
 
 		private static bool IsSlideShowClassName(string className)
@@ -222,9 +204,11 @@ namespace PPTServiceUltra
 			{
 				return false;
 			}
-			// screenClass 是 Office 放映窗口类；不再用宽泛的 slide/show 关键字，
-			// 否则 WPS 模板/新建窗口会被误判成放映。
-			return className.IndexOf("screenClass", StringComparison.OrdinalIgnoreCase) >= 0;
+			// 沿用 839 版的宽松判据：screenClass 是 Office 放映窗口类，
+			// slide/show 能覆盖 WPS 放映窗口的类名。误判可接受，漏判不可接受。
+			return className.IndexOf("screenClass", StringComparison.OrdinalIgnoreCase) >= 0 ||
+				className.IndexOf("slide", StringComparison.OrdinalIgnoreCase) >= 0 ||
+				className.IndexOf("show", StringComparison.OrdinalIgnoreCase) >= 0;
 		}
 
 		/// <summary>
@@ -316,7 +300,7 @@ namespace PPTServiceUltra
 			{
 				return true;
 			}
-			return IsFullScreenSlideShowWindow(handle) && !IsExcludedWindowTitle(title) &&
+			return IsFullScreenSlideShowWindow(handle) &&
 				(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
 		}
 
@@ -399,7 +383,6 @@ namespace PPTServiceUltra
 					bool titleMatch = IsSlideShowTitle(title);
 					bool classMatch = IsSlideShowClassName(className.ToString());
 					bool fullScreenMatch = IsFullScreenSlideShowWindow(handle) &&
-						!IsExcludedWindowTitle(title) &&
 						(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
 					if (titleMatch || classMatch || fullScreenMatch)
 					{

@@ -189,6 +189,19 @@ namespace PPTServiceUltra
 			{
 				return;
 			}
+			try
+			{
+				PollOnceCore();
+			}
+			catch (Exception ex)
+			{
+				// 轮询里的任何异常都不能打死定时器，否则整条通道再也不会更新状态。
+				Log.WriteError("WindowPptDriverBase PollOnce failed: " + ex);
+			}
+		}
+
+		private void PollOnceCore()
+		{
 			IntPtr hwnd = FindShowWindow();
 			if (hwnd == IntPtr.Zero)
 			{
