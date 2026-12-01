@@ -187,6 +187,79 @@ namespace PPTServiceUltra
 			}
 		}
 
+		/// <summary>
+		/// 通过 COM 控制放映：拿 View 后调 Next / Previous / Exit。
+		/// 与 ClassroomAnnotation 同思路——窗口只负责判定「在不在放映」，
+		/// 翻页/退出交给演示程序自己的 COM 接口，合成键 Office/WPS 并不认。
+		/// COM 不可用时返回 false，由调用方退回合成键。
+		/// </summary>
+		private bool InvokeComView(string method)
+		{
+			object app;
+			object presentation;
+			if (!BindSlideApplication(out app, out presentation))
+			{
+				return false;
+			}
+			object window = null;
+			object view = null;
+			try
+			{
+				window = MatchSlideWindow(app, _hwnd);
+				if (window == null)
+				{
+					return false;
+				}
+				view = GetProperty(window, "View");
+				if (view == null)
+				{
+					return false;
+				}
+				return InvokeMember(view, method, null);
+			}
+			catch (Exception ex)
+			{
+				Log.WriteDebug("WinEvent COM control failed: " + ex.Message);
+				return false;
+			}
+			finally
+			{
+				Release(view);
+				Release(window);
+				Release(presentation);
+				Release(app);
+			}
+		}
+
+		public override void NextPage()
+		{
+			if (InvokeComView("Next"))
+			{
+				RaiseNextSlide();
+				return;
+			}
+			base.NextPage();
+		}
+
+		public override void PreviousPage()
+		{
+			if (InvokeComView("Previous"))
+			{
+				RaisePreviousSlide();
+				return;
+			}
+			base.PreviousPage();
+		}
+
+		public override void Exit()
+		{
+			if (InvokeComView("Exit"))
+			{
+				return;
+			}
+			base.Exit();
+		}
+
 		private static bool BindSlideApplication(out object app, out object presentation)
 		{
 			app = null;
@@ -329,6 +402,23 @@ namespace PPTServiceUltra
 				Release(first);
 			}
 			return matched;
+		}
+
+		private static bool InvokeMember(object target, string name, object[] args)
+		{
+			if (target == null)
+			{
+				return false;
+			}
+			try
+			{
+				target.GetType().InvokeMember(name, BindingFlags.InvokeMethod, null, target, args);
+				return true;
+			}
+			catch
+			{
+				return false;
+			}
 		}
 
 		private static object GetProperty(object target, string name)

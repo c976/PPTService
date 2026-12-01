@@ -271,7 +271,7 @@ namespace PPTServiceUltra
 			return true;
 		}
 
-		public void NextPage()
+		public virtual void NextPage()
 		{
 			if (SendKey(VkRight))
 			{
@@ -279,7 +279,7 @@ namespace PPTServiceUltra
 			}
 		}
 
-		public void PreviousPage()
+		public virtual void PreviousPage()
 		{
 			if (SendKey(VkLeft))
 			{
@@ -287,25 +287,25 @@ namespace PPTServiceUltra
 			}
 		}
 
-		public void Exit()
+		public virtual void Exit()
 		{
 			SendKey(VkEscape);
 		}
 
-		public void GotoSlide(int index)
+		public virtual void GotoSlide(int index)
 		{
 			_currentPage = Math.Max(1, index);
 		}
 
-		public void SetPointerColor(int color)
+		public virtual void SetPointerColor(int color)
 		{
 		}
 
-		public void UpdatePointerColor()
+		public virtual void UpdatePointerColor()
 		{
 		}
 
-		public void ResetPointerColor()
+		public virtual void ResetPointerColor()
 		{
 		}
 
