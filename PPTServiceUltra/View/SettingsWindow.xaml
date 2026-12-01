@@ -106,6 +106,7 @@
               <ComboBox Name="PptInvokeModeComboBox" Grid.Column="1" Margin="0,2">
                 <ComboBoxItem Content="自动" Tag="Auto" />
                 <ComboBoxItem Content="COM调用" Tag="Com" />
+                <ComboBoxItem Content="COM增强调用" Tag="ComPlus" />
                 <ComboBoxItem Content="ROT兼容调用" Tag="Rot" />
                 <ComboBoxItem Content="窗口事件检测" Tag="WinEvent" />
               </ComboBox>

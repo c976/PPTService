@@ -214,6 +214,7 @@
     <Compile Include="PPTServiceUltra\PointUtils.cs" />
     <Compile Include="PPTServiceUltra\PptAnalyzer.cs" />
     <Compile Include="PPTServiceUltra\ComPptDriver.cs" />
+    <Compile Include="PPTServiceUltra\ComPlusPptDriver.cs" />
     <Compile Include="PPTServiceUltra\IPptDriver.cs" />
     <Compile Include="PPTServiceUltra\PptOperator.cs" />
     <Compile Include="PPTServiceUltra\RotPptDriver.cs" />

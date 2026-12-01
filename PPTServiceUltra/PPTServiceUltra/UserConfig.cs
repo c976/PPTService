@@ -99,22 +99,23 @@ namespace PPTServiceUltra
 		public bool LegacyTopmostWindow { get; set; }
 
 		/// <summary>
-		/// PPT 调用方法：Auto（默认，COM 失败时自动切 ROT）/
-		/// Com（只用注册表 COM 通道）/ Rot（ROT + 后期绑定，含窗口态兜底）/
-		/// WinEvent（窗口事件检测 + 键盘钩子）。
+		/// PPT 调用方法：Auto（默认，COM → COM增强 → WinEvent → ROT）/
+		/// Com（注册表 COM 通道）/ ComPlus（Office/WPS 自动化对象 + CLSID 兜底）/
+		/// Rot（ROT + 后期绑定，含窗口态兜底）/ WinEvent（窗口事件检测 + 键盘钩子）。
 		/// </summary>
 		public string PptInvokeMode { get; set; }
 
 		public const string InvokeModeAuto = "Auto";
 		public const string InvokeModeCom = "Com";
+		public const string InvokeModeComPlus = "ComPlus";
 		public const string InvokeModeRot = "Rot";
 		public const string InvokeModeWinEvent = "WinEvent";
 
 		/// <summary>旧配置缺字段或值非法时回落到 Auto。</summary>
 		public static string NormalizeInvokeMode(string value)
 		{
-			return (value == InvokeModeCom || value == InvokeModeRot ||
-				value == InvokeModeWinEvent) ? value : InvokeModeAuto;
+			return (value == InvokeModeCom || value == InvokeModeComPlus ||
+				value == InvokeModeRot || value == InvokeModeWinEvent) ? value : InvokeModeAuto;
 		}
 
         /// <summary>把配置里的透明度规范到 20–100；旧配置缺字段或值非法时回落到默认 70。</summary>

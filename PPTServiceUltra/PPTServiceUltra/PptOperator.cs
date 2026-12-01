@@ -12,15 +12,17 @@ namespace PPTServiceUltra
 {
 	/// <summary>
 	/// 演示程序调用门面：自身不实现任何具体联动逻辑，按用户选择的调用方式把
-	/// 属性 / 方法 / 事件转发给当前通道。三套通道彼此独立：
+	/// 属性 / 方法 / 事件转发给当前通道。四套通道彼此独立：
 	/// - ComPptDriver：注册表 COM（GetActiveObject + 事件）。
+	/// - ComPlusPptDriver：Office/WPS 自动化对象 + CLSID 兜底（独立可选）。
 	/// - RotPptDriver：ROT 枚举 + 后期绑定（含原窗口态兜底）。
 	/// - WinEventPptDriver：窗口事件 + 键盘钩子（独立可选）。
-	/// "自动"模式优先 COM，绑定不到 Application 时回退到 ROT。
+	/// "自动"模式降级链：COM → COM增强 → WinEvent → ROT。
 	/// </summary>
 	public class PptOperator : IPptDriver
 	{
 		private readonly ComPptDriver _com = new ComPptDriver();
+		private ComPlusPptDriver _comPlus;
 		private RotPptDriver _rot;
 		private WinEventPptDriver _winEvent;
 		private IPptDriver _active;
@@ -197,8 +199,11 @@ namespace PPTServiceUltra
 
 		private string ResolveChannel()
 		{
-			// 自动模式先走 COM；绑定不到由看门狗在宽限期后切 ROT。
-			// WinEvent 只作为用户强制选择的独立通道，不参与自动降级链。
+			// 自动降级链：COM → COM增强 → WinEvent → ROT；强制模式按用户选择。
+			if (_mode == UserConfig.InvokeModeComPlus)
+			{
+				return UserConfig.InvokeModeComPlus;
+			}
 			if (_mode == UserConfig.InvokeModeRot)
 			{
 				return UserConfig.InvokeModeRot;
@@ -237,7 +242,16 @@ namespace PPTServiceUltra
 				old.Stop();
 				_active = null;
 			}
-			if (channel == UserConfig.InvokeModeRot)
+			if (channel == UserConfig.InvokeModeComPlus)
+			{
+				if (_comPlus == null)
+				{
+					_comPlus = new ComPlusPptDriver();
+				}
+				Hook(_comPlus);
+				_active = _comPlus;
+			}
+			else if (channel == UserConfig.InvokeModeRot)
 			{
 				if (_rot == null)
 				{
@@ -327,6 +341,10 @@ namespace PPTServiceUltra
 				_active = null;
 			}
 			_com.Stop();
+			if (_comPlus != null)
+			{
+				_comPlus.Stop();
+			}
 			if (_rot != null)
 			{
 				_rot.Stop();
@@ -402,8 +420,8 @@ namespace PPTServiceUltra
 				string reason = wpsShowButComIdle ? "WPS slide show window detected but COM not showing" :
 					(wpsShowing ? "WPS running but COM bound to Office" :
 					(hwndMissing ? "show HWND is zero" : "bind timeout"));
-				Log.WriteDebug("PPT COM unavailable (" + reason + "), switching to WinEvent channel.");
-				SwitchChannel(UserConfig.InvokeModeWinEvent);
+				Log.WriteDebug("PPT COM unavailable (" + reason + "), switching to COM+ channel.");
+				SwitchChannel(UserConfig.InvokeModeComPlus);
 				return;
 			}
 
@@ -427,7 +445,15 @@ namespace PPTServiceUltra
 				return;
 			}
 
-			// ③ WinEvent 观察期后仍找不到放映窗口：降级到原 ROT 通道（含窗口态兜底）。
+			// ③ COM增强观察期后仍未进入放映：降级到 WinEvent。
+			if (_active == _comPlus && pptRunning && now >= _autoStageDeadline)
+			{
+				Log.WriteDebug("Auto mode: COM+ saw no slide show, switching to WinEvent channel.");
+				SwitchChannel(UserConfig.InvokeModeWinEvent);
+				return;
+			}
+
+			// ④ WinEvent 观察期后仍找不到放映窗口：降级到原 ROT 通道（含窗口态兜底）。
 			if (_active == _winEvent && pptRunning &&
 				ProcessHelper.FindSlideShowWindow() == IntPtr.Zero && now >= _autoStageDeadline)
 			{
