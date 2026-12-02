@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -938,12 +938,32 @@ namespace PPTServiceUltra
 			return result;
 		}
 
-		/// <summary>读取带参数的索引属性（如 Slides.Item(index)），避免依赖早期绑定接口。</summary>
+		/// <summary>
+		/// 取带索引的 COM 属性（如 Slides.Item(index)、SlideShowWindows.Item(1)）。
+		/// Item 是**带索引的属性**，必须用 BindingFlags.InvokeMethod 调用；
+		/// 用 GetProperty + 索引参数在本机 Office 上会抛 DISP_E_MEMBERNOTFOUND，
+		/// 被 catch 吞掉后返回 null → 放映窗口取不到、
+		/// 页码读不出、翻页/结束放映全部失效。
+		/// 先用 InvokeMethod，失败再退回 GetProperty 兼容个别实现。
+		/// </summary>
 		private static object GetIndexedProperty(object target, string name, int index)
 		{
 			if (target == null)
 			{
 				return null;
+			}
+			try
+			{
+				object result = target.GetType().InvokeMember(name, BindingFlags.InvokeMethod, null, target,
+					new object[] { index });
+				if (result != null)
+				{
+					return result;
+				}
+			}
+			catch
+			{
+				// 退回 GetProperty 试一次。
 			}
 			try
 			{

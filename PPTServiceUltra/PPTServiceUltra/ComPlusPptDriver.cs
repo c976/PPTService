@@ -36,7 +36,17 @@ namespace PPTServiceUltra
 		private DispatcherTimer _pollTimer;
 		private EventHandler _pollHandler;
 		private object _app;
-		private readonly List<object> _apps = new List<object>();
+		// 绑定的 Application 及其产品归属。
+		// 产品归属由**绑它用的 ProgID** 决定（参照 ClassroomAnnotation 的 AppId：
+		// PowerPoint.Application → Office，KWPP/WPP.Application → WPS），
+		// 不依赖安装路径——WPS 装在自定义目录时路径判断会失效。
+		private struct BoundApp
+		{
+			public object Application;
+			public bool IsWps;
+		}
+
+		private readonly List<BoundApp> _apps = new List<BoundApp>();
 		private object _presentation;
 		private object _slideShowWindow;
 		private bool _started;
@@ -180,12 +190,14 @@ namespace PPTServiceUltra
 			// SlideShowWindows 为准。谁有放映窗口就用谁，避免绑错应用。
 			object activeApp = null;
 			object window = null;
-			foreach (object candidate in _apps)
+			bool activeIsWps = false;
+			foreach (BoundApp candidate in _apps)
 			{
-				object candidateWindow = GetSlideShowWindow(candidate);
+				object candidateWindow = GetSlideShowWindow(candidate.Application);
 				if (candidateWindow != null)
 				{
-					activeApp = candidate;
+					activeApp = candidate.Application;
+					activeIsWps = candidate.IsWps;
 					window = candidateWindow;
 					break;
 				}
@@ -233,7 +245,7 @@ namespace PPTServiceUltra
 				// 实际存在（类名 screenClass、标题「PowerPoint 幻灯片放映」）。
 				// HWND 拿不到时用窗口检测兜底，并校验窗口所属软件与绑定的
 				// Application 一致，避免装到另一个软件的窗口上。
-				hwnd = ResolveShowWindowByDetection(activeApp);
+				hwnd = ResolveShowWindowByDetection(activeIsWps);
 			}
 			if (hwnd != IntPtr.Zero)
 			{
@@ -277,11 +289,13 @@ namespace PPTServiceUltra
 			List<Guid> tried = new List<Guid>();
 			foreach (string progId in ApplicationProgIds)
 			{
+				// 产品归属由 ProgID 决定，不用安装路径。
+				bool isWps = IsWpsProgId(progId);
 				object app = null;
 				try
 				{
 					app = Marshal.GetActiveObject(progId);
-					AcceptApplication(app);
+					AcceptApplication(app, isWps);
 				}
 				catch
 				{
@@ -293,7 +307,7 @@ namespace PPTServiceUltra
 				{
 					tried.Add(clsid);
 					app = GetActiveObjectByClsid(clsid);
-					AcceptApplication(app);
+					AcceptApplication(app, isWps);
 				}
 			}
 
@@ -314,15 +328,17 @@ namespace PPTServiceUltra
 					continue;
 				}
 				tried.Add(clsid);
+				// CLSID 归属：{44720441-…} 是 WPS，{91493441-…} 是 Office。
+				bool isWps = text.StartsWith("44720441", StringComparison.OrdinalIgnoreCase);
 				object app = GetActiveObjectByClsid(clsid);
-				AcceptApplication(app);
+				AcceptApplication(app, isWps);
 				// 参照 Pinco：只用 GetActiveObject 拿已运行的实例，
 				// 从不 CoCreateInstance——凭空创建会拉起一个空的 WPS/PowerPoint 进程，
 				// 既不解决本机 COM 事件不触发的问题，还会干扰进程判定。
 			}
 		}
 
-		private void AcceptApplication(object app)
+		private void AcceptApplication(object app, bool isWps)
 		{
 			if (app == null)
 			{
@@ -350,9 +366,12 @@ namespace PPTServiceUltra
 				// 提前释放会导致后续访问报"COM 对象已分离"。直接丢弃即可。
 				return;
 			}
-			_apps.Add(app);
+			BoundApp entry;
+			entry.Application = app;
+			entry.IsWps = isWps;
+			_apps.Add(entry);
 			Log.WriteDebug("ComPlus bound application: " + GetStringProperty(app, "Name") +
-				" path=" + appPath);
+				" path=" + appPath + " isWps=" + isWps);
 
 			object presentation = GetProperty(app, "ActivePresentation");
 			if (presentation == null)
@@ -380,17 +399,17 @@ namespace PPTServiceUltra
 
 		private bool ContainsSameApp(object app)
 		{
-			foreach (object existing in _apps)
+			foreach (BoundApp existing in _apps)
 			{
 				IntPtr left = IntPtr.Zero;
 				IntPtr right = IntPtr.Zero;
 				try
 				{
-					if (!Marshal.IsComObject(existing) || !Marshal.IsComObject(app))
+					if (!Marshal.IsComObject(existing.Application) || !Marshal.IsComObject(app))
 					{
 						continue;
 					}
-					left = Marshal.GetIUnknownForObject(existing);
+					left = Marshal.GetIUnknownForObject(existing.Application);
 					right = Marshal.GetIUnknownForObject(app);
 					if (left == right)
 					{
@@ -516,49 +535,55 @@ namespace PPTServiceUltra
 
 		/// <summary>
 		/// COM 拿不到放映窗口句柄时，用窗口检测兜底找出放映窗口。
-		/// 本机实测 Office 的 SlideShowWindow.HWND 返回 0，但窗口实际存在
-		/// （类名 screenClass、标题「PowerPoint 幻灯片放映 - 文件名」）。
-		/// 找到的窗口要按进程名校验归属，避免 Office/WPS 同开时装到另一个软件的窗口上。
+		/// 本机实测：Office 的 SlideShowWindow.HWND 返回 0，但放映窗口
+		/// 实际存在（类名 screenClass、标题「PowerPoint 幻灯片放映」）。
+		///
+		/// 归属校验参照 ClassroomAnnotation 的 Native.FindAudience：
+		/// 全程只看**窗口所属进程的进程名**（powerpnt / wpp / wps），
+		/// 不用安装路径——WPS 装在自定义目录时路径判断会失效。
+		/// 本 Application 属于哪个产品由**绑它用的 ProgID** 决定（绑定时已知），
+		/// 不需要从 Path 推断。
 		/// </summary>
-		private static IntPtr ResolveShowWindowByDetection(object app)
+		private static IntPtr ResolveShowWindowByDetection(bool appIsWps)
 		{
 			IntPtr hwnd = ProcessHelper.FindSlideShowWindow();
 			if (hwnd == IntPtr.Zero)
 			{
 				return IntPtr.Zero;
 			}
-			string appPath = GetStringProperty(app, "Path");
-			if (string.IsNullOrWhiteSpace(appPath))
-			{
-				return hwnd;
-			}
 			string windowProcessName = ProcessHelper.GetProcessNameByWindow(hwnd);
 			if (string.IsNullOrWhiteSpace(windowProcessName))
 			{
 				return hwnd;
 			}
-			// Application.Path 可能是目录（Office 是 …\Office16，WPS 是 …\office6），
-			// 也可能是 exe 路径，所以按整串路径判断产品归属，不取文件名。
-			string lowerPath = appPath.ToLowerInvariant();
-			bool appIsOffice = lowerPath.Contains("powerpoint") || lowerPath.Contains("microsoft office");
-			bool appIsWps = lowerPath.Contains("wpp") || lowerPath.Contains("wps") ||
-				lowerPath.Contains("kingsoft");
-			// 进程名一致（同为 Office 或同为 WPS）才认为是本场的放映窗口。
-			bool sameProduct = appIsOffice == ProcessHelper.IsOfficeProcessName(windowProcessName);
-			if (appIsWps && ProcessHelper.IsWpsProcessName(windowProcessName))
+			// 检测到的窗口与本 Application 必须同产品：
+			// 同为 powerpnt（Office），或同为 wpp/wps（WPS）。
+			bool windowIsOffice = ProcessHelper.IsOfficeProcessName(windowProcessName);
+			bool windowIsWps = ProcessHelper.IsWpsProcessName(windowProcessName);
+			if (!windowIsOffice && !windowIsWps)
 			{
-				sameProduct = true;
-			}
-			if (!appIsOffice && !appIsWps)
-			{
-				// 判断不出归属时不做校验，直接采用检测到的窗口。
+				// 进程名识别不出来时不做校验，直接采用。
 				return hwnd;
 			}
-			if (!sameProduct)
+			bool sameProduct = appIsWps ? windowIsWps : windowIsOffice;
+			return sameProduct ? hwnd : IntPtr.Zero;
+		}
+
+		/// <summary>
+		/// 绑定用的 ProgID 是否属于 WPS。
+		/// 参照 ClassroomAnnotation 的 AppId：PowerPoint.Application → Office，
+		/// KWPP / KWpp / WPP / Wpp → WPS。与安装路径无关，可正确支持自定义安装目录。
+		/// </summary>
+		private static bool IsWpsProgId(string progId)
+		{
+			if (string.IsNullOrEmpty(progId))
 			{
-				return IntPtr.Zero;
+				return false;
 			}
-			return hwnd;
+			return progId.StartsWith("KWPP", StringComparison.OrdinalIgnoreCase) ||
+				progId.StartsWith("KWpp", StringComparison.OrdinalIgnoreCase) ||
+				progId.StartsWith("WPP", StringComparison.OrdinalIgnoreCase) ||
+				progId.StartsWith("Wpp", StringComparison.OrdinalIgnoreCase);
 		}
 
 		private void InvokeView(string method)
@@ -622,11 +647,34 @@ namespace PPTServiceUltra
 			}
 		}
 
+		/// <summary>
+		/// 取带索引的 COM 属性（如 SlideShowWindows.Item(1)）。
+		///
+		/// 关键：Item 是**带索引的属性**，必须用 BindingFlags.InvokeMethod 调用。
+		/// 用 GetProperty + 索引参数在本机 Office 上会抛
+		/// DISP_E_MEMBERNOTFOUND (0x80020003)，被 catch 吞掉后返回 null，
+		/// 于是放映窗口取不到 → 页码读不出、翻页/结束放映全部无效。
+		/// （ROT 通道不受影响：它取的是无索引的 ActivePresentation.SlideShowWindow。）
+		/// 先用 InvokeMethod，失败再退回 GetProperty 兼容个别实现。
+		/// </summary>
 		private static object GetIndexedProperty(object target, string name, int index)
 		{
 			if (target == null)
 			{
 				return null;
+			}
+			try
+			{
+				object result = target.GetType().InvokeMember(name, BindingFlags.InvokeMethod, null, target,
+					new object[] { index });
+				if (result != null)
+				{
+					return result;
+				}
+			}
+			catch
+			{
+				// 退回 GetProperty 试一次。
 			}
 			try
 			{
