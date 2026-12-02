@@ -217,7 +217,8 @@ namespace PPTServiceUltra
 			_hwnd = hwnd;
 			// 先记住本场放映属于哪个程序，再更新版本信息：
 			// 翻页按钮布局（底部/两侧）以这个真实进程为准，不受上一场残留状态影响。
-			ProcessHelper.SetCurrentShowProcessPathByWindow(hwnd);
+			// 区分 Office / WPS 靠窗口的进程名，与标题语言无关。
+			ProcessHelper.SetCurrentShowWindow(hwnd);
 			if (_isShowing)
 			{
 				return;

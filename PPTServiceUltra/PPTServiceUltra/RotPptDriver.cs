@@ -375,6 +375,8 @@ namespace PPTServiceUltra
 			}
 			_hwnd = hwnd;
 			_hadShowWindow = true;
+			// 记录本场放映窗口：区分 Office / WPS 靠它的进程名，与标题语言无关。
+			ProcessHelper.SetCurrentShowWindow(hwnd);
 			if (!_windowOnlyShowing)
 			{
 				BeginWindowOnlyShow();
@@ -392,12 +394,21 @@ namespace PPTServiceUltra
 		/// </summary>
 		private void BeginWindowOnlyShow()
 		{
-			// 窗口态没有 ROT 绑定流程，这里必须自己把版本信息标成 WPS；
+			// 窗口态没有 ROT 绑定流程，这里必须自己把版本信息标成对应软件；
 			// 否则上一场 Office 放映留下的 IsOffice2016OrLater 会让翻页按钮停在底部。
-			string wpsPath = ProcessHelper.GetWpsSlideShowProcessPath();
-			if (!string.IsNullOrWhiteSpace(wpsPath))
+			// 以本场放映窗口所属进程为准（进程名区分 Office/WPS）。
+			string showPath = ProcessHelper.GetSlideShowProcessPathByWindow(_hwnd);
+			if (!string.IsNullOrWhiteSpace(showPath))
 			{
-				Collection.PptVersionManager.UpdatePptApplicationInfo(wpsPath, string.Empty);
+				Collection.PptVersionManager.UpdatePptApplicationInfo(showPath, string.Empty);
+			}
+			else
+			{
+				string wpsPath = ProcessHelper.GetWpsSlideShowProcessPath();
+				if (!string.IsNullOrWhiteSpace(wpsPath))
+				{
+					Collection.PptVersionManager.UpdatePptApplicationInfo(wpsPath, string.Empty);
+				}
 			}
 			_windowOnlyShowing = true;
 			_pptFilePath = string.Empty;
@@ -417,6 +428,11 @@ namespace PPTServiceUltra
 			_slidesCount = GetSlidesCount(_presentation);
 			_currentPage = GetCurrentPage(_slideShowWindow);
 			_hwnd = ResolveShowWindowHandle();
+			if (_hwnd != IntPtr.Zero)
+			{
+				// 记录本场放映窗口：区分 Office / WPS 靠它的进程名。
+				ProcessHelper.SetCurrentShowWindow(_hwnd);
+			}
 			if (_slidesCount <= 0)
 			{
 				// 连页数都拿不到，说明这不是一场真正可用的放映，下个 tick 再试。
@@ -446,6 +462,7 @@ namespace PPTServiceUltra
 			_isShowing = false;
 			_currentPage = 0;
 			_hwnd = IntPtr.Zero;
+			ProcessHelper.ClearCurrentShowProcessPath();
 			ShowEnd?.Invoke(this, EventArgs.Empty);
 			Log.WriteDebug("RotPptDriver ShowEnd");
 		}

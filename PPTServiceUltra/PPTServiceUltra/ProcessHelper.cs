@@ -125,9 +125,9 @@ namespace PPTServiceUltra
 
 		/// <summary>
 		/// 返回 WPS 放映窗口句柄；没有时返回 IntPtr.Zero。
-		/// 判据沿用 836 版（最后一个没有 WinEvent 的版本）：纯标题包含式
-		/// Slide Show / 幻灯片放映 / 放映，不看窗口类、也不看是否全屏。
-		/// 836 版的 ROT 窗口态就是靠它工作的，收紧判据会让 WPS 兜底失效。
+		/// 判据与通用检测一致（IsSlideShowTitle，参照 ClassroomAnnotation）：
+		/// 英文系统靠 "WPS Presentation Slide Show" 前缀，中文系统靠
+		/// 「放映/播放」+ WPS/PowerPoint 前缀。纯中文包含式在英文系统上会失效。
 		/// </summary>
 		public static IntPtr FindWpsSlideShowWindow()
 		{
@@ -163,16 +163,17 @@ namespace PPTServiceUltra
 						return true;
 					}
 					int length = GetWindowTextLength(handle);
-					if (length <= 0)
-					{
-						return true;
-					}
 					StringBuilder text = new StringBuilder(length + 1);
 					GetWindowText(handle, text, text.Capacity);
 					string title = text.ToString();
-					if (title.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0 ||
-						title.IndexOf("幻灯片放映", StringComparison.Ordinal) >= 0 ||
-						title.IndexOf("放映", StringComparison.Ordinal) >= 0)
+					StringBuilder className = new StringBuilder(256);
+					GetClassName(handle, className, className.Capacity);
+					// 与通用检测同一套判据：标题 / 窗口类 / 全屏。
+					bool titleMatch = IsSlideShowTitle(title);
+					bool classMatch = IsSlideShowClassName(className.ToString());
+					bool fullScreenMatch = IsFullScreenSlideShowWindow(handle) &&
+						(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
+					if (titleMatch || classMatch || fullScreenMatch)
 					{
 						found = handle;
 					}
@@ -188,11 +189,11 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
-		/// 放映窗口标题判定，参照 ClassroomAnnotation 的 Native.IsSlideShow：
-		/// 1) 标题以 "WPS Presentation Slide Show" / "PowerPoint Slide Show" 开头（英文版放映窗口）；
-		/// 2) 标题含「放映」/「播放」，且以 WPS/PowerPoint 开头，且不是演讲者视图。
-		/// 第2 条要求前缀，是为了排除 WPS 编辑窗口（「演示文稿1 - WPS 演示」）
-		/// 和 Office 新建文件窗口——它们都不以 WPS/PowerPoint 开头。
+		/// 放映窗口标题判定：沿用 839 版的包含式判据，多语言都能命中。
+		/// 英文系统放映窗口标题含 "Slide Show"，中文系统含「放映/播放」。
+		/// 注意：本函数只回答「是不是在放映」。
+		/// 「是 Office 还是 WPS」不能靠标题区分（不同语言标题完全不同），
+		/// 要靠窗口所属进程的可执行文件路径，见 GetSlideShowProcessPathByWindow。
 		/// </summary>
 		private static bool IsSlideShowTitle(string title)
 		{
@@ -200,17 +201,21 @@ namespace PPTServiceUltra
 			{
 				return false;
 			}
-			// 沿用 836 版（最后一个没有 WinEvent 的版本）的包含式判据：
-			// Slide Show / 幻灯片放映 / 放映 任一命中即可。
-			// 本机实测 WPS 放映窗口标题为「WPS Presentation Slide Show - [演示文稿1]」，
-			// Office 为「PowerPoint 幻灯片放映」，都能命中。
-			if (IsPresenterTitle(title))
+			string text = title.Trim();
+			// 英文：WPS / PowerPoint 放映窗口标题。
+			if (text.StartsWith("WPS Presentation Slide Show", StringComparison.OrdinalIgnoreCase) ||
+				text.StartsWith("PowerPoint Slide Show", StringComparison.OrdinalIgnoreCase))
 			{
-				return false;
+				return true;
 			}
-			return title.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0 ||
-				title.IndexOf("幻灯片放映", StringComparison.Ordinal) >= 0 ||
-				title.IndexOf("放映", StringComparison.Ordinal) >= 0;
+			// 其它语言：含放映/播放关键字，且以 WPS / PowerPoint 开头。
+			// 要求前缀是为了排除 WPS 编辑窗口（「演示文稿1 - WPS 演示」）
+			// 与 Office 新建文件窗口。
+			bool hasSlideKeyword = text.IndexOf("放映", StringComparison.Ordinal) >= 0 ||
+				text.IndexOf("播放", StringComparison.Ordinal) >= 0;
+			bool hasAppPrefix = text.StartsWith("WPS", StringComparison.OrdinalIgnoreCase) ||
+				text.StartsWith("PowerPoint", StringComparison.OrdinalIgnoreCase);
+			return hasSlideKeyword && hasAppPrefix && !IsPresenterTitle(text);
 		}
 
 		/// <summary>演讲者视图标题判定，参照 ClassroomAnnotation 的 Native.IsPresenter。</summary>
@@ -226,9 +231,111 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
-		/// 参考窗口检测方案：窗口矩形接近所在显示器全屏，或为有主窗口 Owner 的全屏弹出窗口。
-		/// 用于 WPS 放映窗口标题不含“放映”但占据整屏的情况。
+		/// 放映窗口类名判定：只认 Office 放映窗口的 screenClass。
+		/// 不能用宽泛的 slide/show 关键字——WPS 放映、编辑、logo 屏都用 Qt5QWindowIcon，
+		/// 而 Office/WPS 的普通文档窗口也可能命中宽松关键字。
 		/// </summary>
+		private static bool IsSlideShowClassName(string className)
+		{
+			if (string.IsNullOrEmpty(className))
+			{
+				return false;
+			}
+			return className.IndexOf("screenClass", StringComparison.OrdinalIgnoreCase) >= 0;
+		}
+
+		/// <summary>
+		/// 按进程名判断窗口属于 Office 还是 WPS。
+		/// Office 放映进程是 powerpnt；WPS 放映是 wpp，主程序是 wps / wpsoffice。
+		/// 「是 Office 还是 WPS」只看进程名，与窗口标题语言无关——
+		/// 标题在中文/英文系统下完全不同，靠标题区分必然出错。
+		/// </summary>
+		public static bool IsOfficeProcessName(string processName)
+		{
+			if (string.IsNullOrEmpty(processName))
+			{
+				return false;
+			}
+			return processName.Equals("powerpnt", StringComparison.OrdinalIgnoreCase);
+		}
+
+		public static bool IsWpsProcessName(string processName)
+		{
+			if (string.IsNullOrEmpty(processName))
+			{
+				return false;
+			}
+			string name = processName.ToLowerInvariant();
+			return name == "wpp" || name == "wps" || name == "wpsoffice" || name == "wpscloud";
+		}
+
+		/// <summary>返回窗口所属进程的进程名；取不到时返回空串。</summary>
+		public static string GetProcessNameByWindow(IntPtr hwnd)
+		{
+			if (hwnd == IntPtr.Zero)
+			{
+				return string.Empty;
+			}
+			try
+			{
+				uint pid;
+				GetWindowThreadProcessId(hwnd, out pid);
+				if (pid == 0)
+				{
+					return string.Empty;
+				}
+				using (Process process = Process.GetProcessById((int)pid))
+				{
+					return process.ProcessName;
+				}
+			}
+			catch
+			{
+				return string.Empty;
+			}
+		}
+
+		/// <summary>
+		/// 参考窗口检测方案：窗口矩形接近所在显示器全屏，或为有主窗口 Owner 的全屏弹出窗口。
+		/// 用于放映窗口标题不含「放映」但占据整屏的情况。
+		/// </summary>
+		private static bool IsFullScreenSlideShowWindow(IntPtr handle)
+		{
+			try
+			{
+				Rect windowRect;
+				if (!GetWindowRect(handle, out windowRect))
+				{
+					return false;
+				}
+				int width = windowRect.Right - windowRect.Left;
+				int height = windowRect.Bottom - windowRect.Top;
+				if (width <= 0 || height <= 0)
+				{
+					return false;
+				}
+				IntPtr monitor = MonitorFromWindow(handle, MonitorDefaultToNearest);
+				if (monitor == IntPtr.Zero)
+				{
+					return false;
+				}
+				MonitorInfo info = new MonitorInfo();
+				info.Size = Marshal.SizeOf(typeof(MonitorInfo));
+				if (!GetMonitorInfo(monitor, ref info))
+				{
+					return false;
+				}
+				int monitorWidth = info.Monitor.Right - info.Monitor.Left;
+				int monitorHeight = info.Monitor.Bottom - info.Monitor.Top;
+				return monitorWidth > 0 && monitorHeight > 0 &&
+					width >= monitorWidth * 0.9 && height >= monitorHeight * 0.9;
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
 		/// <summary>
 		/// 判断某个顶层窗口是否属于演示程序（PowerPoint / WPS / 统一 WPS 进程）。
 		/// </summary>
@@ -271,10 +378,15 @@ namespace PPTServiceUltra
 			StringBuilder text = new StringBuilder(Math.Max(1, length + 1));
 			GetWindowText(handle, text, text.Capacity);
 			string title = text.ToString();
-			// 只用标题判据（沿用 836 版）。窗口类与全屏都会误判：
-			// Qt5QWindowIcon 是 WPS 编辑窗口的类，Office 新建文件窗口与
-			// WPS 启动 logo 屏都是全屏。
-			return IsSlideShowTitle(title);
+			StringBuilder className = new StringBuilder(256);
+			GetClassName(handle, className, className.Capacity);
+			// 与通用检测同一套判据：标题 / 窗口类(screenClass) / 全屏(有 Owner 或空标题)。
+			if (IsSlideShowTitle(title) || IsSlideShowClassName(className.ToString()))
+			{
+				return true;
+			}
+			return IsFullScreenSlideShowWindow(handle) &&
+				(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
 		}
 
 		/// <summary>
@@ -348,17 +460,19 @@ namespace PPTServiceUltra
 						return true;
 					}
 					int length = GetWindowTextLength(handle);
-					if (length <= 0)
-					{
-						return true;
-					}
 					StringBuilder text = new StringBuilder(length + 1);
 					GetWindowText(handle, text, text.Capacity);
 					string title = text.ToString();
-					// 只用标题判据（沿用 836 版），不看窗口类、不看全屏：
-					// 窗口类会把 WPS 编辑窗口（Qt5QWindowIcon）也命中，
-					// 全屏会把 Office 新建文件窗口和 WPS 启动 logo 屏命中。
-					if (IsSlideShowTitle(title))
+					StringBuilder className = new StringBuilder(256);
+					GetClassName(handle, className, className.Capacity);
+					// 839 版的三判据：标题 / 窗口类(screenClass) / 全屏。
+					// 类名只认 screenClass，避免 WPS 编辑窗口与 logo 屏（Qt5QWindowIcon）误判；
+					// 全屏必须「有 Owner 或标题为空」，避免 Office 新建文件窗口误判。
+					bool titleMatch = IsSlideShowTitle(title);
+					bool classMatch = IsSlideShowClassName(className.ToString());
+					bool fullScreenMatch = IsFullScreenSlideShowWindow(handle) &&
+						(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
+					if (titleMatch || classMatch || fullScreenMatch)
 					{
 						found = handle;
 					}
@@ -461,14 +575,34 @@ namespace PPTServiceUltra
 		// 当前这场放映所属进程的可执行文件路径：由各驱动在命中放映窗口时写入，
 		// 供翻页按钮布局判断使用（Office → 底部，WPS → 两侧）。
 		private static string _currentShowProcessPath = string.Empty;
+		// 当前这场放映的窗口句柄与进程名：区分 Office / WPS 靠进程名，与标题语言无关。
+		private static IntPtr _currentShowWindow = IntPtr.Zero;
+		private static string _currentShowProcessName = string.Empty;
 
-		public static void SetCurrentShowProcessPathByWindow(IntPtr hwnd)
+		/// <summary>记录当前放映窗口，同时记下它的进程名与可执行文件路径。</summary>
+		public static void SetCurrentShowWindow(IntPtr hwnd)
 		{
+			if (hwnd == IntPtr.Zero)
+			{
+				return;
+			}
+			_currentShowWindow = hwnd;
+			_currentShowProcessName = GetProcessNameByWindow(hwnd);
 			string path = GetSlideShowProcessPathByWindow(hwnd);
 			if (!string.IsNullOrWhiteSpace(path))
 			{
 				_currentShowProcessPath = path;
 			}
+		}
+
+		public static IntPtr GetCurrentShowWindow()
+		{
+			return _currentShowWindow;
+		}
+
+		public static void SetCurrentShowProcessPathByWindow(IntPtr hwnd)
+		{
+			SetCurrentShowWindow(hwnd);
 		}
 
 		/// <summary>返回指定窗口所属进程的可执行文件路径；取不到时返回空串。</summary>
@@ -515,30 +649,60 @@ namespace PPTServiceUltra
 		public static void ClearCurrentShowProcessPath()
 		{
 			_currentShowProcessPath = string.Empty;
+			_currentShowWindow = IntPtr.Zero;
+			_currentShowProcessName = string.Empty;
 		}
 
 		/// <summary>
 		/// 当前这场放映是否是 Office 2016 及以上（决定翻页按钮在底部还是两侧）。
-		/// 以「放映窗口所属进程」为准，不再依赖可能被其它通道覆盖的全局版本状态。
+		/// 「是 Office 还是 WPS」按**进程名**判定（powerpnt=Office，wpp/wps=WPS），
+		/// 与窗口标题语言无关；标题只用来判断「是不是在放映」。
 		/// </summary>
 		public static bool IsShowOffice2016OrLater()
 		{
 			try
 			{
-				// 优先用前台放映窗口：WPS 与 Office 同时打开时，前台那个才是真正在放映的。
-				string path = GetForegroundSlideShowProcessPath();
-				if (string.IsNullOrWhiteSpace(path))
+				// 1) 已记录的放映窗口（各驱动在 ShowBegin 前写入）。
+				string processName = _currentShowProcessName;
+				string path = _currentShowProcessPath;
+				if (string.IsNullOrWhiteSpace(processName))
 				{
-					path = GetCurrentShowProcessPath();
+					// 2) 前台放映窗口：WPS 与 Office 同时打开时，前台那个才是正在放映的。
+					IntPtr foreground = WindowsApi.GetForegroundWindow();
+					processName = GetProcessNameByWindow(foreground);
+					path = GetSlideShowProcessPathByWindow(foreground);
 				}
-				if (string.IsNullOrWhiteSpace(path))
+				if (!string.IsNullOrWhiteSpace(processName))
 				{
-					path = GetSlideShowProcessPath();
+					if (IsWpsProcessName(processName))
+					{
+						return false;
+					}
+					if (IsOfficeProcessName(processName))
+					{
+						if (string.IsNullOrWhiteSpace(path))
+						{
+							path = GetSlideShowProcessPath();
+						}
+						string version = GetPowerPointVersionInfo(path);
+						if (!string.IsNullOrWhiteSpace(version))
+						{
+							int major;
+							if (int.TryParse(version.Split('.')[0], out major))
+							{
+								return major >= 16;
+							}
+							return true;
+						}
+						return true;
+					}
+					// 其它演示程序按两侧处理。
+					return false;
 				}
 				if (!string.IsNullOrWhiteSpace(path))
 				{
+					// 进程名取不到时退回路径判断。
 					string lower = path.ToLowerInvariant();
-					// WPS 优先判定：WPS 装在带 Microsoft 前缀的目录里也不算 Office。
 					if (lower.Contains("wpp") || lower.Contains("wps") || lower.Contains("kingsoft"))
 					{
 						return false;
@@ -557,7 +721,6 @@ namespace PPTServiceUltra
 						}
 						return true;
 					}
-					// 其它演示程序按两侧处理。
 					return false;
 				}
 			}
