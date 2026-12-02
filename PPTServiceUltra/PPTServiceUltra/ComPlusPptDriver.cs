@@ -224,8 +224,8 @@ namespace PPTServiceUltra
 			{
 				// COM 拿不到放映窗口时（Pinco 同款兜底），用放映窗口检测兜住显示，
 				// 页码仍是 1/1，但不会出现"COM增强通道完全没反应"的情况。
-				// 注意：窗口检测必须严格，否则 WPS 启动 logo 屏、Office 新建文件窗口
-				// 这类全屏窗口会被误判成放映，工具栏闪一下就没了。
+				// 标题判据本身按 ClassroomAnnotation 规则判定（多语言可用），
+				// WPS 编辑窗口、Office 新建文件窗口、WPS logo 屏都不会被误判成放映。
 				IntPtr fallbackHwnd = ProcessHelper.FindSlideShowWindow();
 				if (fallbackHwnd == IntPtr.Zero)
 				{
@@ -233,7 +233,7 @@ namespace PPTServiceUltra
 					_slideShowWindow = null;
 					return;
 				}
-				ProcessHelper.SetCurrentShowProcessPathByWindow(fallbackHwnd);
+				ProcessHelper.SetCurrentShowWindow(fallbackHwnd);
 				if (!_isShowing)
 				{
 					_isShowing = true;
@@ -260,7 +260,8 @@ namespace PPTServiceUltra
 			if (hwnd != IntPtr.Zero)
 			{
 				_hwnd = hwnd;
-				ProcessHelper.SetCurrentShowProcessPathByWindow(hwnd);
+				// 记录本场放映窗口：区分 Office / WPS 靠它的进程名。
+				ProcessHelper.SetCurrentShowWindow(hwnd);
 			}
 
 			int total = GetSlidesCount(_presentation);
