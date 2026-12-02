@@ -227,6 +227,14 @@ namespace PPTServiceUltra
 			}
 
 			IntPtr hwnd = ToIntPtr(GetProperty(window, "HWND"));
+			if (hwnd == IntPtr.Zero)
+			{
+				// 本机实测：Office 的 SlideShowWindow.HWND 属性返回 0，但放映窗口
+				// 实际存在（类名 screenClass、标题「PowerPoint 幻灯片放映」）。
+				// HWND 拿不到时用窗口检测兜底，并校验窗口所属软件与绑定的
+				// Application 一致，避免装到另一个软件的窗口上。
+				hwnd = ResolveShowWindowByDetection(activeApp);
+			}
 			if (hwnd != IntPtr.Zero)
 			{
 				_hwnd = hwnd;
@@ -504,6 +512,53 @@ namespace PPTServiceUltra
 		{
 			object view = GetProperty(_slideShowWindow, "View");
 			InvokeMember(view, "GotoSlide", new object[] { index, 0 });
+		}
+
+		/// <summary>
+		/// COM 拿不到放映窗口句柄时，用窗口检测兜底找出放映窗口。
+		/// 本机实测 Office 的 SlideShowWindow.HWND 返回 0，但窗口实际存在
+		/// （类名 screenClass、标题「PowerPoint 幻灯片放映 - 文件名」）。
+		/// 找到的窗口要按进程名校验归属，避免 Office/WPS 同开时装到另一个软件的窗口上。
+		/// </summary>
+		private static IntPtr ResolveShowWindowByDetection(object app)
+		{
+			IntPtr hwnd = ProcessHelper.FindSlideShowWindow();
+			if (hwnd == IntPtr.Zero)
+			{
+				return IntPtr.Zero;
+			}
+			string appPath = GetStringProperty(app, "Path");
+			if (string.IsNullOrWhiteSpace(appPath))
+			{
+				return hwnd;
+			}
+			string windowProcessName = ProcessHelper.GetProcessNameByWindow(hwnd);
+			if (string.IsNullOrWhiteSpace(windowProcessName))
+			{
+				return hwnd;
+			}
+			// Application.Path 可能是目录（Office 是 …\Office16，WPS 是 …\office6），
+			// 也可能是 exe 路径，所以按整串路径判断产品归属，不取文件名。
+			string lowerPath = appPath.ToLowerInvariant();
+			bool appIsOffice = lowerPath.Contains("powerpoint") || lowerPath.Contains("microsoft office");
+			bool appIsWps = lowerPath.Contains("wpp") || lowerPath.Contains("wps") ||
+				lowerPath.Contains("kingsoft");
+			// 进程名一致（同为 Office 或同为 WPS）才认为是本场的放映窗口。
+			bool sameProduct = appIsOffice == ProcessHelper.IsOfficeProcessName(windowProcessName);
+			if (appIsWps && ProcessHelper.IsWpsProcessName(windowProcessName))
+			{
+				sameProduct = true;
+			}
+			if (!appIsOffice && !appIsWps)
+			{
+				// 判断不出归属时不做校验，直接采用检测到的窗口。
+				return hwnd;
+			}
+			if (!sameProduct)
+			{
+				return IntPtr.Zero;
+			}
+			return hwnd;
 		}
 
 		private void InvokeView(string method)
