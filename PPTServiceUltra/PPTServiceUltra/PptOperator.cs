@@ -435,13 +435,22 @@ namespace PPTServiceUltra
 					_wpsShowWindowSince != DateTime.MinValue &&
 					(now - _wpsShowWindowSince).TotalSeconds >= 3.0;
 				bool wpsShowing = boundOffice && !_com.IsShowing && wpsProcess && wpsForeground;
-				if (!bindFailed && !hwndMissing && !wpsShowing && !wpsShowButComIdle)
+				// 通用兜底：COM 绑上了（IsApplicationBound 为 true），但观察期内既没进入
+				// 放映态、窗口检测却又确实看到了放映窗口——说明 COM 这条路收不到事件
+				// （本机 COM 损坏的典型表现：能 GetActiveObject，但 SlideShowBegin 不来）。
+				// 此时不能靠 bindFailed / hwndMissing 判据（前者要求未绑定、后者要求已进入放映），
+				// 必须单独识别，否则自动模式会永远卡在 COM 通道、一点工具栏都不出。
+				bool comIdleButShowWindow = _com.IsApplicationBound && !_com.IsShowing &&
+					ProcessHelper.FindSlideShowWindow() != IntPtr.Zero &&
+					now >= _comBindDeadline;
+				if (!bindFailed && !hwndMissing && !wpsShowing && !wpsShowButComIdle && !comIdleButShowWindow)
 				{
 					return;
 				}
-				string reason = wpsShowButComIdle ? "WPS slide show window detected but COM not showing" :
+				string reason = comIdleButShowWindow ? "COM bound but slide show window seen" :
+					(wpsShowButComIdle ? "WPS slide show window detected but COM not showing" :
 					(wpsShowing ? "WPS running but COM bound to Office" :
-					(hwndMissing ? "show HWND is zero" : "bind timeout"));
+					(hwndMissing ? "show HWND is zero" : "bind timeout")));
 				Log.WriteDebug("PPT COM unavailable (" + reason + "), switching to COM+ channel.");
 				SwitchChannel(UserConfig.InvokeModeComPlus);
 				return;
@@ -468,7 +477,9 @@ namespace PPTServiceUltra
 			}
 
 			// ③ COM增强观察期后仍未进入放映：降级到 WinEvent。
-			if (_active == _comPlus && pptRunning && now >= _autoStageDeadline)
+			// 判据用「有没有看到放映窗口」而不是「进程在不在跑」：
+			// 放映窗口出现说明确实在放映，等不到就是通道没反应，应继续降级。
+			if (_active == _comPlus && now >= _autoStageDeadline && !_comPlus.IsShowing)
 			{
 				Log.WriteDebug("Auto mode: COM+ saw no slide show, switching to WinEvent channel.");
 				SwitchChannel(UserConfig.InvokeModeWinEvent);
@@ -480,6 +491,17 @@ namespace PPTServiceUltra
 				ProcessHelper.FindSlideShowWindow() == IntPtr.Zero && now >= _autoStageDeadline)
 			{
 				Log.WriteDebug("Auto mode: WinEvent saw no slide show window, switching to ROT channel.");
+				SwitchChannel(UserConfig.InvokeModeRot);
+				return;
+			}
+
+			// ⑤ 兜底：任意非 COM 通道在观察期内都没进入放映态，但窗口检测确实看到了
+			// 放映窗口——说明这条通道没反应，继续往后降级，避免卡死在某个失效通道。
+			if (_active != null && _active != _com && !_active.IsShowing &&
+				pptRunning && ProcessHelper.FindSlideShowWindow() != IntPtr.Zero &&
+				now >= _autoStageDeadline)
+			{
+				Log.WriteDebug("Auto mode: slide show window seen but channel inactive, switching to ROT channel.");
 				SwitchChannel(UserConfig.InvokeModeRot);
 			}
 		}

@@ -248,7 +248,9 @@ namespace PPTServiceUltra
 
 			// 先让正常 ROT 通道优先：831 及之前 WPS ROT 可绑定时，笔、橡皮、结束放映
 			// 都依赖这条通道。窗口态只是 ROT 拿不到放映信息时的兜底，不能反过来抢先。
-			IntPtr wpsShowHwnd = ProcessHelper.FindWpsSlideShowWindow();
+			// 窗口态用通用的放映窗口检测（不限 WPS）：ROT 绑到 Office 时，
+			// WPS 在放映也要能接管；反过来 Office 在放映时同样能兜底。
+			IntPtr wpsShowHwnd = ProcessHelper.FindSlideShowWindow();
 			if (_windowOnlyShowing && wpsShowHwnd == IntPtr.Zero)
 			{
 				MarkShowWindowGoneIfNeeded();
@@ -318,6 +320,13 @@ namespace PPTServiceUltra
 			object window = GetProperty(_presentation, "SlideShowWindow");
 			if (window == null)
 			{
+				// WPS 的 ROT 对象可能是空壳：有文档、有 SlideShowWindows 计数，
+				// 但取不到 SlideShowWindow。此时退回窗口态——只凭放映窗口显示工具栏，
+				// 页码用占位值。这是 835/836 就有的能力，不能因为绑上了对象就丢掉。
+				if (TryWindowOnlyFallback(wpsShowHwnd))
+				{
+					return;
+				}
 				MarkShowWindowGoneIfNeeded();
 				RaiseShowEndIfNeeded();
 				return;
@@ -366,10 +375,12 @@ namespace PPTServiceUltra
 
 		/// <summary>
 		/// 只有正常 ROT 通道拿不到放映信息时才启用窗口态；可绑定的 ROT 放映不受影响。
+		/// 门禁只要求「当前不在窗口态」：ROT 绑上了对象但读不到放映窗口/页数时
+		/// （WPS 空壳对象的典型表现），窗口态必须能接管，否则工具栏完全不出现。
 		/// </summary>
 		private bool TryWindowOnlyFallback(IntPtr hwnd)
 		{
-			if (hwnd == IntPtr.Zero || (_isShowing && !_windowOnlyShowing))
+			if (hwnd == IntPtr.Zero || _windowOnlyShowing)
 			{
 				return false;
 			}
@@ -435,8 +446,15 @@ namespace PPTServiceUltra
 			}
 			if (_slidesCount <= 0)
 			{
-				// 连页数都拿不到，说明这不是一场真正可用的放映，下个 tick 再试。
+				// 连页数都拿不到，说明这不是一场真正可用的放映，下个 tick 再试；
+				// 但如果窗口检测确实看到了放映窗口，就退回窗口态显示工具栏
+				//（页码用占位值），这是 835/836 就有的兜底能力。
 				Log.WriteDebug("RotPptDriver BeginShow deferred: pages=" + _slidesCount);
+				IntPtr fallbackHwnd = ProcessHelper.FindSlideShowWindow();
+				if (fallbackHwnd != IntPtr.Zero)
+				{
+					TryWindowOnlyFallback(fallbackHwnd);
+				}
 				return;
 			}
 			// 只要确认在放映（页数有效）就发 ShowBegin 让工具栏出现，不再以 HWND 为硬门槛。

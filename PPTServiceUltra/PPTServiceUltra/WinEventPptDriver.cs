@@ -202,6 +202,49 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
+		/// 跳到指定页（缩略图面板点页码用）。
+		/// 走 COM 的 View.GotoSlide(index, msoFalse)——合成键做不到定点跳页，
+		/// 参照 ClassroomAnnotation 的 Office.Change：控制一律交给演示程序的 View 接口。
+		/// </summary>
+		public override void GotoSlide(int index)
+		{
+			int target = Math.Max(1, index);
+			object app;
+			object presentation;
+			if (BindSlideApplication(_hwnd, out app, out presentation))
+			{
+				object window = null;
+				object view = null;
+				try
+				{
+					window = MatchSlideWindow(app, _hwnd);
+					if (window != null)
+					{
+						view = GetProperty(window, "View");
+						if (view != null)
+						{
+							// GotoSlide(int index, MsoTriState Anchor)
+							view.GetType().InvokeMember("GotoSlide", BindingFlags.InvokeMethod, null, view,
+								new object[] { target, 0 });
+							_currentPage = target;
+							return;
+						}
+					}
+				}
+				catch (Exception ex)
+				{
+					Log.WriteDebug("WinEvent GotoSlide failed: " + ex.Message);
+				}
+				finally
+				{
+					Release(presentation);
+					Release(app);
+				}
+			}
+			base.GotoSlide(target);
+		}
+
+		/// <summary>
 		/// 通过 COM 控制放映：拿 View 后调 Next / Previous / Exit。
 		/// 与 ClassroomAnnotation 同思路——窗口只负责判定「在不在放映」，
 		/// 翻页/退出交给演示程序自己的 COM 接口，合成键 Office/WPS 并不认。
@@ -437,7 +480,7 @@ namespace PPTServiceUltra
 				// 提前释放后续再取会报"COM 对象已分离"。
 			}
 			// COM 拿不到 HWND 或与窗口检测句柄不一致时，仍用第一个放映窗口读页码。
-			// 页码只要能读到就行，不能因为句柄对不上就放弃。
+			// Application 已按「放映窗口所属进程」选定，同一软件下取第一个放映窗口即可。
 			if (matched == null && first != null)
 			{
 				matched = first;
