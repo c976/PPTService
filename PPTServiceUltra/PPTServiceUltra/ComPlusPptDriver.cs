@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
@@ -32,8 +32,6 @@ namespace PPTServiceUltra
 			"91493441-5A91-11CF-8700-00AA0060263B"  // PowerPoint.Application
 		};
 
-		private const uint ClsctxLocalServer = 4;
-		private static readonly Guid IidUnknown = new Guid("00000000-0000-0000-C000-000000000046");
 
 		private DispatcherTimer _pollTimer;
 		private EventHandler _pollHandler;
@@ -152,33 +150,6 @@ namespace PPTServiceUltra
 			ReleaseBinding();
 		}
 
-		private DateTime _lastBindTime = DateTime.MinValue;
-
-		/// <summary>
-		/// 已经绑到对象、但一段时间内看不到任何放映窗口时重新绑定：
-		/// 处理「先 Office 后 WPS」这类应用切换场景。
-		/// </summary>
-		private bool ShouldRebind()
-		{
-			if (_apps.Count == 0)
-			{
-				return false;
-			}
-			if ((DateTime.Now - _lastBindTime).TotalSeconds < 3.0)
-			{
-				return false;
-			}
-			foreach (object candidate in _apps)
-			{
-				// 这里只判断有没有放映窗口，不释放返回对象（RCW 可能被后续逻辑复用）。
-				if (GetSlideShowWindow(candidate) != null)
-				{
-					return false;
-				}
-			}
-			return ProcessHelper.HasPowerPointProcess() || ProcessHelper.HasWppProcess();
-		}
-
 		private void PollOnce()
 		{
 			if (!_started)
@@ -198,13 +169,12 @@ namespace PPTServiceUltra
 
 		private void PollOnceCore()
 		{
-			if (_apps.Count == 0 || ShouldRebind())
-			{
-				// 重新绑定只追加新对象，不释放旧 RCW（同一 COM 身份共享计数，
-				// 提前 Release 会导致后续访问报"COM 对象已分离"）。
-				BindApplications();
-				_lastBindTime = DateTime.Now;
-			}
+			// 参照 Pinco：每次都重新取 Application，不长期持有缓存的 RCW。
+			// 原因：本机 COM 损坏时，早先缓存的 RCW 会因共享身份计数被提前释放，
+			// 后续再访问同一对象会报"COM 对象已分离"→ 放映窗口永远取不到、
+			// 工具栏不显示。现取现用与 Pinco 行为一致，也不会被脏 RCW 拖累。
+			_apps.Clear();
+			BindApplications();
 
 			// 参照 Pinco：Office 与 WPS 各自独立持有 dispatch，放映状态以
 			// SlideShowWindows 为准。谁有放映窗口就用谁，避免绑错应用。
@@ -291,8 +261,8 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
-		/// 参照 Pinco：Office 与 WPS 各自绑定一个 Application 缓存，
-		/// 逐个尝试 ProgID / CLSID / CoCreateInstance，全部保留而不是命中一个就停。
+		/// 参照 Pinco：逐个尝试 ProgID / CLSID 拿已运行的 Application，
+		/// 全部保留而不是命中一个就停。
 		/// </summary>
 		private void BindApplications()
 		{
@@ -338,25 +308,10 @@ namespace PPTServiceUltra
 				tried.Add(clsid);
 				object app = GetActiveObjectByClsid(clsid);
 				AcceptApplication(app);
-
-				// Pinco 同款兜底：不把 LocalServer32 读取当作 CoCreateInstance 前置条件。
-				// 只在对应软件的进程确实在跑时才创建，避免凭空拉起 PowerPoint / WPS。
-				if (IsSoftwareRunning(clsid))
-				{
-					app = CreateInstanceByClsid(clsid);
-					AcceptApplication(app);
-				}
+				// 参照 Pinco：只用 GetActiveObject 拿已运行的实例，
+				// 从不 CoCreateInstance——凭空创建会拉起一个空的 WPS/PowerPoint 进程，
+				// 既不解决本机 COM 事件不触发的问题，还会干扰进程判定。
 			}
-		}
-
-		private static bool IsSoftwareRunning(Guid clsid)
-		{
-			string text = clsid.ToString("B");
-			if (text.Equals("{91493441-5A91-11CF-8700-00AA0060263B}", StringComparison.OrdinalIgnoreCase))
-			{
-				return ProcessHelper.HasPowerPointProcess();
-			}
-			return ProcessHelper.HasWppProcess();
 		}
 
 		private void AcceptApplication(object app)
@@ -462,72 +417,6 @@ namespace PPTServiceUltra
 		private static extern int GetActiveObjectByClsIdNative(ref Guid clsid, IntPtr reserved,
 			[MarshalAs(UnmanagedType.IUnknown)] out object instance);
 
-		[DllImport("ole32.dll", PreserveSig = true)]
-		private static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint context,
-			ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object instance);
-
-		private static object CreateInstanceByClsid(Guid clsid)
-		{
-			object instance;
-			Guid iid = IidUnknown;
-			return CoCreateInstance(ref clsid, IntPtr.Zero, ClsctxLocalServer, ref iid, out instance) == 0
-				? instance : null;
-		}
-
-		private static string ReadLocalServer32(Guid clsid)
-		{
-			string suffix = @"CLSID\" + clsid.ToString("B") + @"\LocalServer32";
-			try
-			{
-				using (RegistryKey key = Registry.ClassesRoot.OpenSubKey(suffix))
-				{
-					if (key != null)
-					{
-						return Convert.ToString(key.GetValue(string.Empty), CultureInfo.InvariantCulture);
-					}
-				}
-			}
-			catch
-			{
-				// 继续查 32/64 位视图。
-			}
-			foreach (RegistryView view in new[] { RegistryView.Registry32, RegistryView.Registry64 })
-			{
-				try
-				{
-					using (RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
-					{
-						using (RegistryKey key = root.OpenSubKey(@"SOFTWARE\Classes\" + suffix))
-						{
-							if (key != null)
-							{
-								return Convert.ToString(key.GetValue(string.Empty), CultureInfo.InvariantCulture);
-							}
-						}
-						using (RegistryKey key = root.OpenSubKey(@"SOFTWARE\" + suffix))
-						{
-							if (key != null)
-							{
-								return Convert.ToString(key.GetValue(string.Empty), CultureInfo.InvariantCulture);
-							}
-						}
-						using (RegistryKey key = root.OpenSubKey(@"SOFTWARE\WOW6432Node\" + suffix))
-						{
-							if (key != null)
-							{
-								return Convert.ToString(key.GetValue(string.Empty), CultureInfo.InvariantCulture);
-							}
-						}
-					}
-				}
-				catch
-				{
-					// 另一个视图继续尝试。
-				}
-			}
-			return string.Empty;
-		}
-
 		private object GetSlideShowWindow(object app)
 		{
 			object windows = GetProperty(app, "SlideShowWindows");
@@ -538,37 +427,10 @@ namespace PPTServiceUltra
 			}
 			// 不释放中间 RCW：它们与 Application 的 RCW 共享 COM 身份，
 			// 提前 Release 会出现"COM 对象已分离"。
-			object window = GetIndexedProperty(windows, "Item", 1);
-			if (window == null)
-			{
-				return null;
-			}
-			// SlideShowWindows 在放映结束后可能仍残留窗口对象，
-			// 此时读不到页码，会被误判成"正在放映"。
-			// 但也不能只靠页码判断——WPS 的 View.CurrentShowPosition 可能为 0，
-			// 所以页码与 Presentation 任一有效即认为确实是放映窗口。
-			object view = GetProperty(window, "View");
-			object presentation = GetProperty(window, "Presentation");
-			if (presentation == null)
-			{
-				return null;
-			}
-			int position = 0;
-			if (view != null)
-			{
-				position = ToInt(GetProperty(view, "CurrentShowPosition"));
-				if (position <= 0)
-				{
-					object slide = GetProperty(view, "Slide");
-					position = ToInt(GetProperty(slide, "SlideIndex"));
-				}
-			}
-			if (position <= 0)
-			{
-				// 放映窗口既没有有效页码也没有 Presentation：不是真正的放映。
-				return null;
-			}
-			return window;
+			// 参照 Pinco 的 CheckOpenStatus：只认 SlideShowWindows.Count > 0，
+			// 不再校验页码——本机 COM 损坏时 View/Presentation 都可能读不到，
+			// 加了校验反而把真正的放映窗口判成无效，工具栏就不显示。
+			return GetIndexedProperty(windows, "Item", 1);
 		}
 
 		private static int GetSlidesCount(object presentation)
@@ -665,20 +527,13 @@ namespace PPTServiceUltra
 
 		private void ReleaseBinding()
 		{
-			if (_slideShowWindow != null)
-			{
-				SafeRelease(_slideShowWindow);
-				_slideShowWindow = null;
-			}
-			if (_presentation != null)
-			{
-				SafeRelease(_presentation);
-				_presentation = null;
-			}
-			foreach (object app in _apps)
-			{
-				SafeRelease(app);
-			}
+			// 参照 Pinco：不释放这些反射取出的 RCW。
+			// _slideShowWindow / _presentation / _apps 里的对象都是通过
+			// Application 反射取出的，与 Application 的 RCW 共享 COM 身份计数。
+			// 提前 Release 会让后续再取同一对象报"COM 对象已分离"，
+			// 表现为放映窗口取不到、工具栏不显示。只清引用，由 GC 回收。
+			_slideShowWindow = null;
+			_presentation = null;
 			_apps.Clear();
 			_app = null;
 		}
