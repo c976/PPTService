@@ -172,8 +172,19 @@ namespace PPTServiceUltra
 				{
 					page = ToInt(GetProperty(view, "CurrentShowPosition"));
 				}
-				slides = GetProperty(presentation, "Slides");
-				total = ToInt(GetProperty(slides, "Count"));
+				// 总页数：优先用放映窗口自己的 Presentation（空壳 Application 拿不到），
+				// 退而用绑定的 Application 的 ActivePresentation。
+				object windowPresentation = GetProperty(window, "Presentation");
+				if (windowPresentation != null)
+				{
+					slides = GetProperty(windowPresentation, "Slides");
+					total = ToInt(GetProperty(slides, "Count"));
+				}
+				else if (presentation != null)
+				{
+					slides = GetProperty(presentation, "Slides");
+					total = ToInt(GetProperty(slides, "Count"));
+				}
 				return page > 0 && total > 0;
 			}
 			finally
@@ -336,6 +347,10 @@ namespace PPTServiceUltra
 			{
 				return false;
 			}
+			// 参照 Pinco / COM增强通道：Application 对象本身就要接受下来，
+			// 放映状态另外用 SlideShowWindows 判定。
+			// 之前要求 ActivePresentation 非空，WPS 空壳对象被直接拒绝 →
+			// 永远绑不上 → 页码恒为 1/1。
 			object active = GetProperty(candidate, "ActivePresentation");
 			if (active == null)
 			{
@@ -347,14 +362,9 @@ namespace PPTServiceUltra
 					if (window != null)
 					{
 						active = GetProperty(window, "Presentation");
-						Release(window);
 					}
 				}
 				Release(windows);
-			}
-			if (active == null)
-			{
-				return false;
 			}
 			app = candidate;
 			presentation = active;
@@ -393,13 +403,10 @@ namespace PPTServiceUltra
 			}
 			Release(windows);
 			// COM 拿不到 HWND 或与窗口检测句柄不一致时，仍用唯一放映窗口读页码。
-			if (matched == null && count == 1)
+			// 多窗口时退而取第一个——页码只要能读到就行，不能因为句柄对不上就放弃。
+			if (matched == null && first != null)
 			{
 				matched = first;
-			}
-			else if (matched == null)
-			{
-				Release(first);
 			}
 			return matched;
 		}
