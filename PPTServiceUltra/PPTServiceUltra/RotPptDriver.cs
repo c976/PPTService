@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -1083,80 +1083,8 @@ namespace PPTServiceUltra
 			return true;
 		}
 
-		/// <summary>
-		/// 窗口态下也优先用 COM 控制放映：合成键（PostMessage WM_KEYDOWN）在
-		/// Office/WPS 里通常不被当成真实输入，翻页/结束放映无效。
-		/// 参照 ClassroomAnnotation：控制走演示程序自己的 View 接口。
-		/// </summary>
-		private bool InvokeWindowOnlyView(string method)
-		{
-			if (!_windowOnlyShowing)
-			{
-				return false;
-			}
-			object app = null;
-			object window = null;
-			object view = null;
-			try
-			{
-				app = GetActiveObjectByProgId("KWpp.Application") ??
-					GetActiveObjectByProgId("Wpp.Application") ??
-					GetActiveObjectByProgId("PowerPoint.Application");
-				if (app == null)
-				{
-					return false;
-				}
-				object windows = GetProperty(app, "SlideShowWindows");
-				int count = Convert.ToInt32(GetProperty(windows, "Count"), CultureInfo.InvariantCulture);
-				if (count > 0)
-				{
-					window = GetIndexedProperty(windows, "Item", 1) ??
-						GetIndexedProperty(windows, string.Empty, 1);
-				}
-				SafeRelease(windows);
-				if (window == null)
-				{
-					return false;
-				}
-				view = GetProperty(window, "View");
-				if (view == null)
-				{
-					return false;
-				}
-				view.GetType().InvokeMember(method, BindingFlags.InvokeMethod, null, view, null);
-				return true;
-			}
-			catch (Exception ex)
-			{
-				Log.WriteDebug("RotPptDriver window-only COM control failed: " + ex.Message);
-				return false;
-			}
-			finally
-			{
-				SafeRelease(view);
-				SafeRelease(window);
-				SafeRelease(app);
-			}
-		}
-
-		private static object GetActiveObjectByProgId(string progId)
-		{
-			try
-			{
-				return Marshal.GetActiveObject(progId);
-			}
-			catch
-			{
-				return null;
-			}
-		}
-
 		public void NextPage()
 		{
-			if (InvokeWindowOnlyView("Next"))
-			{
-				return;
-			}
 			if (TryWindowOnlyKey(0x27)) // VK_RIGHT
 			{
 				return;
@@ -1166,10 +1094,6 @@ namespace PPTServiceUltra
 
 		public void PreviousPage()
 		{
-			if (InvokeWindowOnlyView("Previous"))
-			{
-				return;
-			}
 			if (TryWindowOnlyKey(0x25)) // VK_LEFT
 			{
 				return;
@@ -1179,10 +1103,6 @@ namespace PPTServiceUltra
 
 		public void Exit()
 		{
-			if (InvokeWindowOnlyView("Exit"))
-			{
-				return;
-			}
 			if (TryWindowOnlyKey(0x1B)) // VK_ESCAPE
 			{
 				return;

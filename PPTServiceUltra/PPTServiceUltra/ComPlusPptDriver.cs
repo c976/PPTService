@@ -224,6 +224,8 @@ namespace PPTServiceUltra
 			{
 				// COM 拿不到放映窗口时（Pinco 同款兜底），用放映窗口检测兜住显示，
 				// 页码仍是 1/1，但不会出现"COM增强通道完全没反应"的情况。
+				// 注意：窗口检测必须严格，否则 WPS 启动 logo 屏、Office 新建文件窗口
+				// 这类全屏窗口会被误判成放映，工具栏闪一下就没了。
 				IntPtr fallbackHwnd = ProcessHelper.FindSlideShowWindow();
 				if (fallbackHwnd == IntPtr.Zero)
 				{
@@ -376,6 +378,21 @@ namespace PPTServiceUltra
 				" path=" + GetStringProperty(app, "Path"));
 
 			object presentation = GetProperty(app, "ActivePresentation");
+			if (presentation == null)
+			{
+				// WPS 空壳对象里 ActivePresentation 可能为空，但 SlideShowWindows 有计数时
+				// 仍说明它在放映，取窗口里的 Presentation 顶上。
+				object windows = GetProperty(app, "SlideShowWindows");
+				int count = ToInt(GetProperty(windows, "Count"));
+				if (count > 0)
+				{
+					object window = GetIndexedProperty(windows, "Item", 1);
+					if (window != null)
+					{
+						presentation = GetProperty(window, "Presentation");
+					}
+				}
+			}
 			if (presentation != null)
 			{
 				_presentation = presentation;
@@ -520,7 +537,37 @@ namespace PPTServiceUltra
 			}
 			// 不释放中间 RCW：它们与 Application 的 RCW 共享 COM 身份，
 			// 提前 Release 会出现"COM 对象已分离"。
-			return GetIndexedProperty(windows, "Item", 1);
+			object window = GetIndexedProperty(windows, "Item", 1);
+			if (window == null)
+			{
+				return null;
+			}
+			// SlideShowWindows 在放映结束后可能仍残留窗口对象，
+			// 此时读不到页码，会被误判成"正在放映"。
+			// 但也不能只靠页码判断——WPS 的 View.CurrentShowPosition 可能为 0，
+			// 所以页码与 Presentation 任一有效即认为确实是放映窗口。
+			object view = GetProperty(window, "View");
+			object presentation = GetProperty(window, "Presentation");
+			if (presentation == null)
+			{
+				return null;
+			}
+			int position = 0;
+			if (view != null)
+			{
+				position = ToInt(GetProperty(view, "CurrentShowPosition"));
+				if (position <= 0)
+				{
+					object slide = GetProperty(view, "Slide");
+					position = ToInt(GetProperty(slide, "SlideIndex"));
+				}
+			}
+			if (position <= 0)
+			{
+				// 放映窗口既没有有效页码也没有 Presentation：不是真正的放映。
+				return null;
+			}
+			return window;
 		}
 
 		private static int GetSlidesCount(object presentation)

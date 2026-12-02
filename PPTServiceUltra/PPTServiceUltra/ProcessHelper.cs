@@ -193,9 +193,11 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
-		/// 标题匹配沿用 839 版：只要含 Slide Show / 幻灯片放映 / 放映 即算放映窗口。
-		/// 不要求以 WPS/PowerPoint 开头——中文版标题是「幻灯片放映 - 文件名」，
-		/// 要求前缀会导致 Office/WPS 一个都匹配不上。
+		/// 放映窗口标题判定，参照 ClassroomAnnotation 的 Native.IsSlideShow：
+		/// 1) 标题以 "WPS Presentation Slide Show" / "PowerPoint Slide Show" 开头（英文版放映窗口）；
+		/// 2) 标题含「放映」/「播放」，且以 WPS/PowerPoint 开头，且不是演讲者视图。
+		/// 第2 条要求前缀，是为了排除 WPS 编辑窗口（「演示文稿1 - WPS 演示」）
+		/// 和 Office 新建文件窗口——它们都不以 WPS/PowerPoint 开头。
 		/// </summary>
 		private static bool IsSlideShowTitle(string title)
 		{
@@ -203,9 +205,29 @@ namespace PPTServiceUltra
 			{
 				return false;
 			}
-			return title.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0 ||
-				title.IndexOf("幻灯片放映", StringComparison.Ordinal) >= 0 ||
-				title.IndexOf("放映", StringComparison.Ordinal) >= 0;
+			string text = title.Trim();
+			if (text.StartsWith("WPS Presentation Slide Show", StringComparison.OrdinalIgnoreCase) ||
+				text.StartsWith("PowerPoint Slide Show", StringComparison.OrdinalIgnoreCase))
+			{
+				return true;
+			}
+			bool hasSlideKeyword = text.IndexOf("放映", StringComparison.Ordinal) >= 0 ||
+				text.IndexOf("播放", StringComparison.Ordinal) >= 0;
+			bool hasAppPrefix = text.StartsWith("WPS", StringComparison.OrdinalIgnoreCase) ||
+				text.StartsWith("PowerPoint", StringComparison.OrdinalIgnoreCase);
+			return hasSlideKeyword && hasAppPrefix && !IsPresenterTitle(text);
+		}
+
+		/// <summary>演讲者视图标题判定，参照 ClassroomAnnotation 的 Native.IsPresenter。</summary>
+		private static bool IsPresenterTitle(string title)
+		{
+			if (string.IsNullOrEmpty(title))
+			{
+				return false;
+			}
+			return title.IndexOf("Presenter View", StringComparison.OrdinalIgnoreCase) >= 0 ||
+				title.IndexOf("演讲者视图", StringComparison.Ordinal) >= 0 ||
+				title.IndexOf("演示者视图", StringComparison.Ordinal) >= 0;
 		}
 
 		private static bool IsSlideShowClassName(string className)
@@ -214,11 +236,10 @@ namespace PPTServiceUltra
 			{
 				return false;
 			}
-			// 沿用 839 版的宽松判据：screenClass 是 Office 放映窗口类，
-			// slide/show 能覆盖 WPS 放映窗口的类名。误判可接受，漏判不可接受。
-			return className.IndexOf("screenClass", StringComparison.OrdinalIgnoreCase) >= 0 ||
-				className.IndexOf("slide", StringComparison.OrdinalIgnoreCase) >= 0 ||
-				className.IndexOf("show", StringComparison.OrdinalIgnoreCase) >= 0;
+			// 只认 Office 的 screenClass（放映窗口类）。
+			// 不能用 Qt5QWindowIcon —— 它同时是 WPS 放映窗口、编辑窗口和启动 logo 屏的类，
+			// 用了会把 logo 屏误判成放映窗口（工具栏闪一下就消失）。
+			return className.IndexOf("screenClass", StringComparison.OrdinalIgnoreCase) >= 0;
 		}
 
 		/// <summary>
@@ -310,9 +331,10 @@ namespace PPTServiceUltra
 			{
 				return true;
 			}
-			// 前台窗口属于演示程序且铺满显示器：直接判定为放映窗口。
-			// WPS 放映窗口标题/类名常常不含「放映」，只靠字面匹配会漏判。
-			return IsFullScreenSlideShowWindow(handle);
+			// 全屏只作为补充，且必须同时满足「有 Owner 或标题为空」——
+			// Office 新建文件窗口、WPS 启动 logo 屏都是全屏，不能只靠尺寸判定。
+			return IsFullScreenSlideShowWindow(handle) &&
+				(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
 		}
 
 		/// <summary>
