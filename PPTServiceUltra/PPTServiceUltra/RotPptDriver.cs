@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -248,28 +248,13 @@ namespace PPTServiceUltra
 
 			// 先让正常 ROT 通道优先：831 及之前 WPS ROT 可绑定时，笔、橡皮、结束放映
 			// 都依赖这条通道。窗口态只是 ROT 拿不到放映信息时的兜底，不能反过来抢先。
-			// 窗口态用通用的放映窗口检测（前台优先），不能只认 WPS：
-			// ROT 绑到 Office 时，WPS 在放映也要能接管。
-			IntPtr wpsShowHwnd = ProcessHelper.FindSlideShowWindow();
-			if (_windowOnlyShowing)
+			IntPtr wpsShowHwnd = ProcessHelper.FindWpsSlideShowWindow();
+			if (_windowOnlyShowing && wpsShowHwnd == IntPtr.Zero)
 			{
-				// 窗口态进行中：只跟随放映窗口的存活，不做 ROT 绑定切换。
-				// 若这里继续走下面的绑定流程，会每个 tick 都「active 变化 → 发 ShowEnd
-				// → 再发 ShowBegin」，表现为工具栏闪一下就没了。
-				if (wpsShowHwnd == IntPtr.Zero)
-				{
-					MarkShowWindowGoneIfNeeded();
-					RaiseShowEndIfNeeded();
-					_windowOnlyShowing = false;
-					_hwnd = IntPtr.Zero;
-				}
-				else
-				{
-					_hwnd = wpsShowHwnd;
-					_hadShowWindow = true;
-					_lastActivity = DateTime.Now;
-				}
-				return;
+				MarkShowWindowGoneIfNeeded();
+				RaiseShowEndIfNeeded();
+				_windowOnlyShowing = false;
+				_hwnd = IntPtr.Zero;
 			}
 
 			if (_app == null || _needRebind)
@@ -280,13 +265,11 @@ namespace PPTServiceUltra
 					RaiseShowEndIfNeeded();
 				}
 				TryBindBestApplication();
-				if (_app == null)
+				if (_app == null && TryWindowOnlyFallback(wpsShowHwnd))
 				{
-					TryWindowOnlyFallback(wpsShowHwnd);
 					return;
 				}
-				// 绑定成功后继续走同一 tick 的放映探测，避免 Office→WPS→Office 时
-				// 因「绑定后直接 return」错过 ShowBegin。
+				return;
 			}
 
 			// 当前演示文稿被换掉（打开其它文件或关闭）时先收尾，再重新绑定。
@@ -328,8 +311,8 @@ namespace PPTServiceUltra
 			// 这里不能发 ShowEnd：PptOperator 会在自动模式下借机把通道切回 COM。
 			if (_windowOnlyShowing)
 			{
-				// 从窗口态交回正常 ROT：保持 IsShowing，避免 ShowBegin/ShowEnd 抖动。
 				_windowOnlyShowing = false;
+				_isShowing = false;
 			}
 
 			object window = GetProperty(_presentation, "SlideShowWindow");
@@ -386,14 +369,7 @@ namespace PPTServiceUltra
 		/// </summary>
 		private bool TryWindowOnlyFallback(IntPtr hwnd)
 		{
-			if (hwnd == IntPtr.Zero)
-			{
-				return false;
-			}
-			// 只有「当前绑定的对象自己确实在放映」时才不抢占。
-			// 之前用 _isShowing 判断，导致 Office 放过一场后残留 true，
-			// 接着 WPS 放映时窗口态被拒绝接管 → WPS 完全不显示工具栏。
-			if (_isShowing && !_windowOnlyShowing && GetSlideShowWindowCount(_app) > 0)
+			if (hwnd == IntPtr.Zero || (_isShowing && !_windowOnlyShowing))
 			{
 				return false;
 			}
@@ -416,19 +392,12 @@ namespace PPTServiceUltra
 		/// </summary>
 		private void BeginWindowOnlyShow()
 		{
-			// 窗口态没有 ROT 绑定流程，这里必须自己把版本信息标成对应软件；
+			// 窗口态没有 ROT 绑定流程，这里必须自己把版本信息标成 WPS；
 			// 否则上一场 Office 放映留下的 IsOffice2016OrLater 会让翻页按钮停在底部。
-			// 以本场放映窗口所属进程为准：WPS → 两侧，Office → 底部。
-			string showPath = ProcessHelper.GetSlideShowProcessPathByWindow(_hwnd);
-			if (string.IsNullOrWhiteSpace(showPath))
+			string wpsPath = ProcessHelper.GetWpsSlideShowProcessPath();
+			if (!string.IsNullOrWhiteSpace(wpsPath))
 			{
-				showPath = ProcessHelper.GetWpsSlideShowProcessPath();
-			}
-			if (!string.IsNullOrWhiteSpace(showPath))
-			{
-				Collection.PptVersionManager.UpdatePptApplicationInfo(showPath, string.Empty);
-				// 记住本场是哪个软件在放映，翻页按钮据此选择底部/两侧。
-				ProcessHelper.SetCurrentShowProcessPath(showPath);
+				Collection.PptVersionManager.UpdatePptApplicationInfo(wpsPath, string.Empty);
 			}
 			_windowOnlyShowing = true;
 			_pptFilePath = string.Empty;
@@ -448,16 +417,6 @@ namespace PPTServiceUltra
 			_slidesCount = GetSlidesCount(_presentation);
 			_currentPage = GetCurrentPage(_slideShowWindow);
 			_hwnd = ResolveShowWindowHandle();
-			// 翻页按钮布局以本场放映的真实进程为准：能拿到放映窗口就用窗口进程，
-			// 拿不到才退回绑定对象的可执行文件路径。
-			if (_hwnd != IntPtr.Zero)
-			{
-				ProcessHelper.SetCurrentShowProcessPathByWindow(_hwnd);
-			}
-			else
-			{
-				ProcessHelper.SetCurrentShowProcessPath(GetStringProperty(_app, "Path"));
-			}
 			if (_slidesCount <= 0)
 			{
 				// 连页数都拿不到，说明这不是一场真正可用的放映，下个 tick 再试。
@@ -487,7 +446,6 @@ namespace PPTServiceUltra
 			_isShowing = false;
 			_currentPage = 0;
 			_hwnd = IntPtr.Zero;
-			ProcessHelper.ClearCurrentShowProcessPath();
 			ShowEnd?.Invoke(this, EventArgs.Empty);
 			Log.WriteDebug("RotPptDriver ShowEnd");
 		}
@@ -502,24 +460,18 @@ namespace PPTServiceUltra
 				return;
 			}
 
-			// 候选已在 FindBestApplication 阶段按「是否与放映窗口同一软件」过滤，
-			// 这里拿到的 best 就是当前正在放映的那个软件的 Application。
-
 			if (_app != null)
 			{
 				if (AreSameComObject(best, _app))
 				{
 					SafeRelease(best);
-					RefreshBoundApplication();
 					_needRebind = false;
 					return;
 				}
-				// 绑定对象相同优先级但 ROT 包装不同：保留旧绑定，但要刷新演示文稿上下文，
-				// 否则跨软件切换后 _presentation 仍是旧对象，后面会误判为无放映。
+				// 绑定对象相同优先级但 ROT 包装不同：保留旧绑定，避免无谓重建。
 				if (bestRank <= boundRank && IsCurrentPresentationReadable())
 				{
 					SafeRelease(best);
-					RefreshBoundApplication();
 					_needRebind = false;
 					return;
 				}
@@ -540,75 +492,6 @@ namespace PPTServiceUltra
 				Collection.PptVersionManager.UpdatePptApplicationInfo(appPath, appVersion);
 			}
 			Log.WriteDebug("RotPptDriver bound application, rank=" + bestRank);
-		}
-
-		/// <summary>
-		/// 校验绑定的 Application 与当前真正在放映的软件是否一致。
-		/// COM 的 Active / 前台判断在本机 COM 损坏时读不到，
-		/// 只能靠窗口检测给出的放映进程来兜底：绑错软件会导致页码/页数全错。
-		/// </summary>
-		private static bool IsBoundAppMatchesShowWindow(object app)
-		{
-			return IsBoundAppMatchesShowWindow(app, ProcessHelper.FindSlideShowWindow());
-		}
-
-		private static bool IsBoundAppMatchesShowWindow(object app, IntPtr showHwnd)
-		{
-			if (showHwnd == IntPtr.Zero)
-			{
-				// 没有放映窗口：无法校验，放行（不因窗口检测缺失而挡住正常绑定）。
-				return true;
-			}
-			string showPath = ProcessHelper.GetSlideShowProcessPathByWindow(showHwnd);
-			if (string.IsNullOrWhiteSpace(showPath))
-			{
-				return true;
-			}
-			string appPath = GetStringProperty(app, "Path");
-			if (string.IsNullOrWhiteSpace(appPath))
-			{
-				// 取不到应用路径：无法判定归属，放行。
-				return true;
-			}
-			return IsSamePresentationProduct(showPath, appPath);
-		}
-
-		/// <summary>
-		/// 判断两个可执行文件路径是否属于同一套演示产品。
-		/// Office 是 POWERPNT.EXE；WPS 放映是 wpp.exe、主程序是 wpsoffice.exe/wps.exe。
-		/// </summary>
-		private static bool IsSamePresentationProduct(string first, string second)
-		{
-			string a = first.ToLowerInvariant();
-			string b = second.ToLowerInvariant();
-			bool aOffice = a.Contains("powerpnt");
-			bool bOffice = b.Contains("powerpnt");
-			if (aOffice != bOffice)
-			{
-				return false;
-			}
-			bool aWps = a.Contains("wpp") || a.Contains("wps") || a.Contains("kingsoft");
-			bool bWps = b.Contains("wpp") || b.Contains("wps") || b.Contains("kingsoft");
-			if (aWps != bWps)
-			{
-				return false;
-			}
-			return true;
-		}
-
-		private void RefreshBoundApplication()
-		{
-			if (_app == null)
-			{
-				return;
-			}
-			object active = GetProperty(_app, "ActivePresentation");
-			if (active != null)
-			{
-				_presentation = SafeReplace(_presentation, active);
-			}
-			ProcessHelper.UpdatePptVersionFromApplication(
-				GetStringProperty(_app, "Path"), GetStringProperty(_app, "Version"));
 		}
 
 		private bool IsCurrentPresentationReadable()
@@ -636,8 +519,6 @@ namespace PPTServiceUltra
 			object best = null;
 			List<object> scanned = new List<object>();
 			HashSet<string> appMonikers = BuildApplicationMonikers();
-			// 放映窗口只查一次，供所有候选复用。
-			IntPtr showHwnd = ProcessHelper.FindSlideShowWindow();
 
 			try
 			{
@@ -709,14 +590,6 @@ namespace PPTServiceUltra
 						}
 						scanned.Add(candidate);
 						ownedByList = true;
-
-						// 只保留与当前放映窗口所属软件一致的候选。
-						// COM 损坏时 RankApplication 的 Active/前台判断失效，
-						// 可能选到另一个软件的 Application，导致页码/页数全错。
-						if (!IsBoundAppMatchesShowWindow(candidate, showHwnd))
-						{
-							continue;
-						}
 
 						BindRank rank = RankApplication(candidate);
 						if (_app != null && AreSameComObject(candidate, _app))
@@ -1152,17 +1025,6 @@ namespace PPTServiceUltra
 			}
 		}
 
-		private bool TryWindowOnlyKey(uint virtualKey)
-		{
-			if (!_windowOnlyShowing || _hwnd == IntPtr.Zero)
-			{
-				return false;
-			}
-			WindowsApi.PostMessage(_hwnd, 0x0100, virtualKey, 0); // WM_KEYDOWN
-			WindowsApi.PostMessage(_hwnd, 0x0101, virtualKey, 0); // WM_KEYUP
-			return true;
-		}
-
 		public void NextPage()
 		{
 			if (TryWindowOnlyKey(0x27)) // VK_RIGHT
@@ -1179,6 +1041,17 @@ namespace PPTServiceUltra
 				return;
 			}
 			InvokeView("Previous");
+		}
+
+		private bool TryWindowOnlyKey(uint virtualKey)
+		{
+			if (!_windowOnlyShowing || _hwnd == IntPtr.Zero)
+			{
+				return false;
+			}
+			WindowsApi.PostMessage(_hwnd, 0x0100, virtualKey, 0); // WM_KEYDOWN
+			WindowsApi.PostMessage(_hwnd, 0x0101, virtualKey, 0); // WM_KEYUP
+			return true;
 		}
 
 		public void Exit()
@@ -1378,10 +1251,6 @@ namespace PPTServiceUltra
 			_currentPage = 0;
 			_hadShowWindow = false;
 			_lastActivity = DateTime.MinValue;
-			// 注意：这里不要清 _windowOnlyShowing / _isShowing。
-			// 窗口态正在显示时，下一个 tick 若发现 ROT 绑定对象变化会走 ReleaseBinding，
-			// 若把窗口态标志一起清掉，就会立刻发 ShowEnd → 工具栏「闪一下就没了」。
-			// （839 版本同样只清 _hadShowWindow，窗口态标志由 PollOnce 自行维护。）
 
 			GC.Collect();
 			GC.WaitForPendingFinalizers();

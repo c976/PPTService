@@ -27,15 +27,17 @@ namespace PPTServiceUltra
 		private const int VkNext = 0x22;
 
 		// WinEvent 自带一套 COM 后期绑定读取页码，不复用 COMPlus/ROT 驱动状态。
+		// ProgID 与 CLSID 与 ClassroomAnnotation 的 Office.cs 保持一致：
+		//   WPS  → KWPP.Application / CLSID {44720441-...-A48}
+		//   Office → PowerPoint.Application
 		private static readonly string[] SlideProgIds =
 		{
-			"KWpp.Application", "Wpp.Application", "PowerPoint.Application"
+			"KWPP.Application", "PowerPoint.Application"
 		};
 
 		private static readonly string[] SlideClsids =
 		{
 			"44720441-94BF-4940-926D-4F38FECF2A48",
-			"44720441-94BF-4940-926D-4F38FECF2A47",
 			"91493441-5A91-11CF-8700-00AA0060263B"
 		};
 
@@ -150,7 +152,9 @@ namespace PPTServiceUltra
 			total = 0;
 			object app;
 			object presentation;
-			if (!BindSlideApplication(out app, out presentation))
+			// 按放映窗口所属软件挑 Application：Office/WPS 同时打开时，
+			// 固定顺序试 ProgID 会绑到另一个软件，读出错误的页码/页数。
+			if (!BindSlideApplication(expectedHwnd, out app, out presentation))
 			{
 				return false;
 			}
@@ -189,10 +193,9 @@ namespace PPTServiceUltra
 			}
 			finally
 			{
-				Release(slides);
-				Release(slide);
-				Release(view);
-				Release(window);
+				// 只释放我们自己创建的对象；window/view/slide/slides 等是
+				// 从 Application 反射取出的 RCW，与 Application 共享身份计数，
+				// Release 后再取同一对象会报"COM 对象已分离"。
 				Release(presentation);
 				Release(app);
 			}
@@ -208,7 +211,7 @@ namespace PPTServiceUltra
 		{
 			object app;
 			object presentation;
-			if (!BindSlideApplication(out app, out presentation))
+			if (!BindSlideApplication(_hwnd, out app, out presentation))
 			{
 				return false;
 			}
@@ -235,8 +238,7 @@ namespace PPTServiceUltra
 			}
 			finally
 			{
-				Release(view);
-				Release(window);
+				// view/window 是反射取出的 RCW，与 Application 共享身份计数，不 Release。
 				Release(presentation);
 				Release(app);
 			}
@@ -271,18 +273,53 @@ namespace PPTServiceUltra
 			base.Exit();
 		}
 
-		private static bool BindSlideApplication(out object app, out object presentation)
+		/// <summary>
+		/// 按放映窗口所属软件选择 Application 并绑定。
+		/// Office 与 WPS 同时打开时，两边都注册了 PowerPoint.Application，
+		/// 固定顺序试 ProgID 会绑到另一个软件 → 页码/页数全错。
+		/// 这里先用放映窗口的进程判断是 WPS 还是 Office，再只试对应的 ProgID/CLSID。
+		/// </summary>
+		private static bool BindSlideApplication(IntPtr showHwnd, out object app, out object presentation)
 		{
 			app = null;
 			presentation = null;
+			string showPath = ProcessHelper.GetSlideShowProcessPathByWindow(showHwnd);
+			bool isWps = false;
+			if (!string.IsNullOrWhiteSpace(showPath))
+			{
+				string lower = showPath.ToLowerInvariant();
+				isWps = lower.Contains("wpp") || lower.Contains("wps") || lower.Contains("kingsoft");
+			}
+
+			List<string> progIds = new List<string>();
+			List<string> clsids = new List<string>();
+			if (isWps)
+			{
+				progIds.Add("KWPP.Application");
+				clsids.Add("44720441-94BF-4940-926D-4F38FECF2A48");
+			}
+			else
+			{
+				progIds.Add("PowerPoint.Application");
+				clsids.Add("91493441-5A91-11CF-8700-00AA0060263B");
+			}
+			// 放映窗口所属软件判断不出来时，两个都试一遍（先 WPS 后 Office）。
+			if (string.IsNullOrWhiteSpace(showPath))
+			{
+				progIds.Add("KWPP.Application");
+				progIds.Add("PowerPoint.Application");
+				clsids.Add("44720441-94BF-4940-926D-4F38FECF2A48");
+				clsids.Add("91493441-5A91-11CF-8700-00AA0060263B");
+			}
+
 			List<Guid> tried = new List<Guid>();
-			foreach (string progId in SlideProgIds)
+			foreach (string progId in progIds)
 			{
 				object candidate = null;
 				try
 				{
 					candidate = Marshal.GetActiveObject(progId);
-					if (TryAcceptApp(candidate, out app, out presentation))
+					if (TryAcceptApp(candidate, showHwnd, out app, out presentation))
 					{
 						return true;
 					}
@@ -297,14 +334,14 @@ namespace PPTServiceUltra
 				{
 					tried.Add(clsid);
 					candidate = GetActiveObjectByClsid(clsid);
-					if (TryAcceptApp(candidate, out app, out presentation))
+					if (TryAcceptApp(candidate, showHwnd, out app, out presentation))
 					{
 						return true;
 					}
 					Release(candidate);
 				}
 			}
-			foreach (string text in SlideClsids)
+			foreach (string text in clsids)
 			{
 				Guid clsid;
 				try
@@ -321,25 +358,16 @@ namespace PPTServiceUltra
 				}
 				tried.Add(clsid);
 				object candidate = GetActiveObjectByClsid(clsid);
-				if (TryAcceptApp(candidate, out app, out presentation))
+				if (TryAcceptApp(candidate, showHwnd, out app, out presentation))
 				{
 					return true;
 				}
 				Release(candidate);
-				if (ProcessHelper.HasPowerPointProcess() || ProcessHelper.HasWppProcess())
-				{
-					candidate = CreateInstanceByClsid(clsid);
-					if (TryAcceptApp(candidate, out app, out presentation))
-					{
-						return true;
-					}
-					Release(candidate);
-				}
 			}
 			return false;
 		}
 
-		private static bool TryAcceptApp(object candidate, out object app, out object presentation)
+		private static bool TryAcceptApp(object candidate, IntPtr showHwnd, out object app, out object presentation)
 		{
 			app = null;
 			presentation = null;
@@ -365,6 +393,15 @@ namespace PPTServiceUltra
 					}
 				}
 				Release(windows);
+			}
+			// 关键校验：这个 Application 必须真的有放映窗口，且放映窗口属于
+			// 目标窗口所在的软件。Office/WPS 同时打开时，两边都能通过
+			// GetActiveObject 拿到 Application，只看「有演示文稿」会绑错。
+			// 注意：这里的窗口对象是 RCW，与后续读取共用身份计数，不能 Release。
+			object showWindow = MatchSlideWindow(candidate, showHwnd);
+			if (showWindow == null)
+			{
+				return false;
 			}
 			app = candidate;
 			presentation = active;
@@ -396,14 +433,11 @@ namespace PPTServiceUltra
 					matched = item;
 					break;
 				}
-				if (item != first)
-				{
-					Release(item);
-				}
+				// 不 Release 中间 RCW：它与 Application 的 RCW 共享身份计数，
+				// 提前释放后续再取会报"COM 对象已分离"。
 			}
-			Release(windows);
-			// COM 拿不到 HWND 或与窗口检测句柄不一致时，仍用唯一放映窗口读页码。
-			// 多窗口时退而取第一个——页码只要能读到就行，不能因为句柄对不上就放弃。
+			// COM 拿不到 HWND 或与窗口检测句柄不一致时，仍用第一个放映窗口读页码。
+			// 页码只要能读到就行，不能因为句柄对不上就放弃。
 			if (matched == null && first != null)
 			{
 				matched = first;

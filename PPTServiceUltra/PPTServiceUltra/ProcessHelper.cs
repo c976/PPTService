@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -123,7 +123,12 @@ namespace PPTServiceUltra
 			return FindWpsSlideShowWindow() != IntPtr.Zero;
 		}
 
-		/// <summary>返回 WPS 放映窗口句柄；没有时返回 IntPtr.Zero。</summary>
+		/// <summary>
+		/// 返回 WPS 放映窗口句柄；没有时返回 IntPtr.Zero。
+		/// 判据沿用 836 版（最后一个没有 WinEvent 的版本）：纯标题包含式
+		/// Slide Show / 幻灯片放映 / 放映，不看窗口类、也不看是否全屏。
+		/// 836 版的 ROT 窗口态就是靠它工作的，收紧判据会让 WPS 兜底失效。
+		/// </summary>
 		public static IntPtr FindWpsSlideShowWindow()
 		{
 			try
@@ -144,16 +149,6 @@ namespace PPTServiceUltra
 					return IntPtr.Zero;
 				}
 
-				// 前台优先：WPS 放映时前台窗口就是它，而它的标题/类名往往不含「放映」，
-				// 只靠枚举匹配会一个都找不到，导致 ROT 的窗口态兜底永远不生效。
-				IntPtr foreground = WindowsApi.GetForegroundWindow();
-				uint foregroundPid;
-				GetWindowThreadProcessId(foreground, out foregroundPid);
-				if (wpsPids.Contains(foregroundPid) && IsSlideShowWindowHandle(foreground))
-				{
-					return foreground;
-				}
-
 				IntPtr found = IntPtr.Zero;
 				EnumWindows(delegate(IntPtr handle, IntPtr parameter)
 				{
@@ -168,16 +163,16 @@ namespace PPTServiceUltra
 						return true;
 					}
 					int length = GetWindowTextLength(handle);
-					StringBuilder text = new StringBuilder(Math.Max(1, length + 1));
+					if (length <= 0)
+					{
+						return true;
+					}
+					StringBuilder text = new StringBuilder(length + 1);
 					GetWindowText(handle, text, text.Capacity);
 					string title = text.ToString();
-					StringBuilder className = new StringBuilder(256);
-					GetClassName(handle, className, className.Capacity);
-					bool titleMatch = IsSlideShowTitle(title);
-					bool classMatch = IsSlideShowClassName(className.ToString());
-					bool fullScreenMatch = IsFullScreenSlideShowWindow(handle) &&
-						(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
-					if (titleMatch || classMatch || fullScreenMatch)
+					if (title.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0 ||
+						title.IndexOf("幻灯片放映", StringComparison.Ordinal) >= 0 ||
+						title.IndexOf("放映", StringComparison.Ordinal) >= 0)
 					{
 						found = handle;
 					}
@@ -205,17 +200,17 @@ namespace PPTServiceUltra
 			{
 				return false;
 			}
-			string text = title.Trim();
-			if (text.StartsWith("WPS Presentation Slide Show", StringComparison.OrdinalIgnoreCase) ||
-				text.StartsWith("PowerPoint Slide Show", StringComparison.OrdinalIgnoreCase))
+			// 沿用 836 版（最后一个没有 WinEvent 的版本）的包含式判据：
+			// Slide Show / 幻灯片放映 / 放映 任一命中即可。
+			// 本机实测 WPS 放映窗口标题为「WPS Presentation Slide Show - [演示文稿1]」，
+			// Office 为「PowerPoint 幻灯片放映」，都能命中。
+			if (IsPresenterTitle(title))
 			{
-				return true;
+				return false;
 			}
-			bool hasSlideKeyword = text.IndexOf("放映", StringComparison.Ordinal) >= 0 ||
-				text.IndexOf("播放", StringComparison.Ordinal) >= 0;
-			bool hasAppPrefix = text.StartsWith("WPS", StringComparison.OrdinalIgnoreCase) ||
-				text.StartsWith("PowerPoint", StringComparison.OrdinalIgnoreCase);
-			return hasSlideKeyword && hasAppPrefix && !IsPresenterTitle(text);
+			return title.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0 ||
+				title.IndexOf("幻灯片放映", StringComparison.Ordinal) >= 0 ||
+				title.IndexOf("放映", StringComparison.Ordinal) >= 0;
 		}
 
 		/// <summary>演讲者视图标题判定，参照 ClassroomAnnotation 的 Native.IsPresenter。</summary>
@@ -230,59 +225,10 @@ namespace PPTServiceUltra
 				title.IndexOf("演示者视图", StringComparison.Ordinal) >= 0;
 		}
 
-		private static bool IsSlideShowClassName(string className)
-		{
-			if (string.IsNullOrEmpty(className))
-			{
-				return false;
-			}
-			// 只认 Office 的 screenClass（放映窗口类）。
-			// 不能用 Qt5QWindowIcon —— 它同时是 WPS 放映窗口、编辑窗口和启动 logo 屏的类，
-			// 用了会把 logo 屏误判成放映窗口（工具栏闪一下就消失）。
-			return className.IndexOf("screenClass", StringComparison.OrdinalIgnoreCase) >= 0;
-		}
-
 		/// <summary>
 		/// 参考窗口检测方案：窗口矩形接近所在显示器全屏，或为有主窗口 Owner 的全屏弹出窗口。
 		/// 用于 WPS 放映窗口标题不含“放映”但占据整屏的情况。
 		/// </summary>
-		private static bool IsFullScreenSlideShowWindow(IntPtr handle)
-		{
-			try
-			{
-				Rect windowRect;
-				if (!GetWindowRect(handle, out windowRect))
-				{
-					return false;
-				}
-				int width = windowRect.Right - windowRect.Left;
-				int height = windowRect.Bottom - windowRect.Top;
-				if (width <= 0 || height <= 0)
-				{
-					return false;
-				}
-				IntPtr monitor = MonitorFromWindow(handle, MonitorDefaultToNearest);
-				if (monitor == IntPtr.Zero)
-				{
-					return false;
-				}
-				MonitorInfo info = new MonitorInfo();
-				info.Size = Marshal.SizeOf(typeof(MonitorInfo));
-				if (!GetMonitorInfo(monitor, ref info))
-				{
-					return false;
-				}
-				int monitorWidth = info.Monitor.Right - info.Monitor.Left;
-				int monitorHeight = info.Monitor.Bottom - info.Monitor.Top;
-				return monitorWidth > 0 && monitorHeight > 0 &&
-					width >= monitorWidth * 0.9 && height >= monitorHeight * 0.9;
-			}
-			catch
-			{
-				return false;
-			}
-		}
-
 		/// <summary>
 		/// 判断某个顶层窗口是否属于演示程序（PowerPoint / WPS / 统一 WPS 进程）。
 		/// </summary>
@@ -325,16 +271,10 @@ namespace PPTServiceUltra
 			StringBuilder text = new StringBuilder(Math.Max(1, length + 1));
 			GetWindowText(handle, text, text.Capacity);
 			string title = text.ToString();
-			StringBuilder className = new StringBuilder(256);
-			GetClassName(handle, className, className.Capacity);
-			if (IsSlideShowTitle(title) || IsSlideShowClassName(className.ToString()))
-			{
-				return true;
-			}
-			// 全屏只作为补充，且必须同时满足「有 Owner 或标题为空」——
-			// Office 新建文件窗口、WPS 启动 logo 屏都是全屏，不能只靠尺寸判定。
-			return IsFullScreenSlideShowWindow(handle) &&
-				(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
+			// 只用标题判据（沿用 836 版）。窗口类与全屏都会误判：
+			// Qt5QWindowIcon 是 WPS 编辑窗口的类，Office 新建文件窗口与
+			// WPS 启动 logo 屏都是全屏。
+			return IsSlideShowTitle(title);
 		}
 
 		/// <summary>
@@ -408,16 +348,17 @@ namespace PPTServiceUltra
 						return true;
 					}
 					int length = GetWindowTextLength(handle);
-					StringBuilder text = new StringBuilder(Math.Max(1, length + 1));
+					if (length <= 0)
+					{
+						return true;
+					}
+					StringBuilder text = new StringBuilder(length + 1);
 					GetWindowText(handle, text, text.Capacity);
 					string title = text.ToString();
-					StringBuilder className = new StringBuilder(256);
-					GetClassName(handle, className, className.Capacity);
-					bool titleMatch = IsSlideShowTitle(title);
-					bool classMatch = IsSlideShowClassName(className.ToString());
-					bool fullScreenMatch = IsFullScreenSlideShowWindow(handle) &&
-						(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
-					if (titleMatch || classMatch || fullScreenMatch)
+					// 只用标题判据（沿用 836 版），不看窗口类、不看全屏：
+					// 窗口类会把 WPS 编辑窗口（Qt5QWindowIcon）也命中，
+					// 全屏会把 Office 新建文件窗口和 WPS 启动 logo 屏命中。
+					if (IsSlideShowTitle(title))
 					{
 						found = handle;
 					}
