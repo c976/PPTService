@@ -320,6 +320,19 @@ namespace PPTServiceUltra
 			{
 				return;
 			}
+			// 有效性校验：Path 为空说明这不是一个真正的演示程序对象。
+			// 新版 WPS 同时注册了新旧两个 ProgID（KWPP.Application / WPP.Application，
+			// 两者 LocalServer32 都指向同一个 wpp.exe），用旧 ProgID 绑出来的是
+			// 不完整的壳：Path 空、Version 是假的 8.1、ActivePresentation 为空。
+			// 这种壳会污染"谁在放映"的判断，必须丢弃。
+			// 老版本 WPS 上 WPP.Application 绑出的是有真实 Path 的对象，仍可正常使用。
+			string appPath = GetStringProperty(app, "Path");
+			if (string.IsNullOrWhiteSpace(appPath))
+			{
+				Log.WriteDebug("ComPlus skipped application without path: name=" +
+					GetStringProperty(app, "Name") + " version=" + GetStringProperty(app, "Version"));
+				return;
+			}
 			// 参照 Pinco：Application 对象本身就要缓存下来，放映状态另外用
 			// SlideShowWindows 判定。WPS 空壳对象里 ActivePresentation 可能为空，
 			// 如果这里一并拒绝，就永远绑不上，表现为"COM增强通道完全没反应"。
@@ -331,7 +344,7 @@ namespace PPTServiceUltra
 			}
 			_apps.Add(app);
 			Log.WriteDebug("ComPlus bound application: " + GetStringProperty(app, "Name") +
-				" path=" + GetStringProperty(app, "Path"));
+				" path=" + appPath);
 
 			object presentation = GetProperty(app, "ActivePresentation");
 			if (presentation == null)
