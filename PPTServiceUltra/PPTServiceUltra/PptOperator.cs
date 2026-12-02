@@ -451,8 +451,11 @@ namespace PPTServiceUltra
 					(wpsShowButComIdle ? "WPS slide show window detected but COM not showing" :
 					(wpsShowing ? "WPS running but COM bound to Office" :
 					(hwndMissing ? "show HWND is zero" : "bind timeout")));
-				Log.WriteDebug("PPT COM unavailable (" + reason + "), switching to COM+ channel.");
-				SwitchChannel(UserConfig.InvokeModeComPlus);
+				// COM 失效时直接切 WinEvent（与引入 COM增强通道之前一致）。
+				// 本机 COM 是"能绑定但收不到事件"，COM增强通道内部同样依赖 COM，
+				// 切过去也只是再等一轮，反而延误降级。
+				Log.WriteDebug("PPT COM unavailable (" + reason + "), switching to WinEvent channel.");
+				SwitchChannel(UserConfig.InvokeModeWinEvent);
 				return;
 			}
 
@@ -477,8 +480,8 @@ namespace PPTServiceUltra
 			}
 
 			// ③ COM增强观察期后仍未进入放映：降级到 WinEvent。
-			// 判据用「有没有看到放映窗口」而不是「进程在不在跑」：
-			// 放映窗口出现说明确实在放映，等不到就是通道没反应，应继续降级。
+			// 判据用「是否进入放映态」而不是「进程在不在跑」：
+			// 进程在跑但通道没反应才是真正需要降级的情况。
 			if (_active == _comPlus && now >= _autoStageDeadline && !_comPlus.IsShowing)
 			{
 				Log.WriteDebug("Auto mode: COM+ saw no slide show, switching to WinEvent channel.");
@@ -495,8 +498,9 @@ namespace PPTServiceUltra
 				return;
 			}
 
-			// ⑤ 兜底：任意非 COM 通道在观察期内都没进入放映态，但窗口检测确实看到了
-			// 放映窗口——说明这条通道没反应，继续往后降级，避免卡死在某个失效通道。
+			// ⑤ 最终兜底：任何非 COM 通道在观察期内都没进入放映态，
+			// 但窗口检测确实看到了放映窗口——说明这条通道没反应，
+			// 继续降级到 ROT，避免卡死在某个失效通道上。
 			if (_active != null && _active != _com && !_active.IsShowing &&
 				pptRunning && ProcessHelper.FindSlideShowWindow() != IntPtr.Zero &&
 				now >= _autoStageDeadline)
