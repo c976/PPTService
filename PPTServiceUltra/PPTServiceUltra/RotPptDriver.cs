@@ -426,6 +426,21 @@ namespace PPTServiceUltra
 			_slides = new List<Slide>();
 			_slidesCount = 1;
 			_currentPage = 1;
+			// 走到窗口态兜底，只说明 COM 侧看不到放映窗口（SlideShowWindows.Count == 0），
+			// Application / Presentation 往往还是可用的。把 Slides 集合与真实页数取出来：
+			// ① ExportThumbnail 依赖 _slidesObject，不取就永远返回 false → 缩略图导不出；
+			// ② 页数写死成 1 会让缩略图面板只建 1 项，即使后来拿到页数也重建不出更多。
+			// 取不到时保持原来的占位值，不影响窗口态兜底本身。
+			if (_presentation != null)
+			{
+				_slidesObject = GetProperty(_presentation, "Slides");
+				int count = GetSlidesCount(_presentation);
+				if (count > 0)
+				{
+					_slidesCount = count;
+					_slides = LoadSlides(_presentation);
+				}
+			}
 			_isShowing = true;
 			_lastActivity = DateTime.Now;
 			ShowBegin?.Invoke(this, EventArgs.Empty);
@@ -1215,6 +1230,8 @@ namespace PPTServiceUltra
 		{
 			if (_slidesObject == null)
 			{
+				Log.WriteError("ROT ExportThumbnail: _slidesObject 为空（第 " + slideIndex +
+					" 页），说明没有取到 Presentation.Slides 集合");
 				return false;
 			}
 			object slide = null;
@@ -1229,15 +1246,21 @@ namespace PPTServiceUltra
 				}
 				if (slide == null)
 				{
+					Log.WriteError("ROT ExportThumbnail: 取不到第 " + slideIndex + " 页的 Slide 对象");
 					return false;
 				}
 				slide.GetType().InvokeMember("Export", BindingFlags.InvokeMethod, null, slide,
 					new object[] { filePath, "jpg", width, height });
-				return File.Exists(filePath);
+				if (!File.Exists(filePath))
+				{
+					Log.WriteError("ROT ExportThumbnail: 第 " + slideIndex + " 页导出后文件不存在 " + filePath);
+					return false;
+				}
+				return true;
 			}
 			catch (Exception ex)
 			{
-				Log.WriteDebug("RotPptDriver export thumbnail failed at " + slideIndex + ": " + ex.Message);
+				Log.WriteError("ROT ExportThumbnail failed at " + slideIndex + ": " + ex.Message);
 				return false;
 			}
 			finally
