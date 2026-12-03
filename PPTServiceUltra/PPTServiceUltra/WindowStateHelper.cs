@@ -180,6 +180,14 @@ namespace PPTServiceUltra
 				{
 					DetachFromPpt(window);
 				}
+				IntPtr legacyOwner = PptOperator.Instance == null
+					? IntPtr.Zero
+					: PptOperator.Instance.SlideShowWindowIntPtr;
+				if (WindowsApi.HasActivePopup(legacyOwner))
+				{
+					// 演示程序弹了模态对话框：不要压到对话框之上。
+					return;
+				}
 				// 旧版行为：每次 tick 都把窗口推回 HWND_TOPMOST（不移动/不改尺寸/不抢焦点），
 				// 这样即使第三方置顶窗口抢占了层级，下一 tick 也会恢复成批注窗口在上。
 				WindowsApi.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0003);
@@ -191,6 +199,17 @@ namespace PPTServiceUltra
 			if (owner == IntPtr.Zero || owner == hwnd || !WindowsApi.IsWindow(owner))
 			{
 				DetachFromPpt(window);
+				return;
+			}
+			if (WindowsApi.HasActivePopup(owner))
+			{
+				// 演示程序弹了模态对话框时不要抢层级。
+				//
+				// WPS 结束放映会先问「是否保留笔迹」，这个对话框是模态的：
+				// 一旦把工具栏用 HWND_TOP 压到它之上，用户就点不到「保留 / 不保留」；
+				// 同时 WPS 自己会在编辑窗口与放映窗口之间反复切换焦点，
+				// 两者夹着我们的工具栏一起闪。
+				// 有弹窗时保持现状，等弹窗关闭后下一 tick 再恢复层级。
 				return;
 			}
 			if (_attachedWindow == hwnd && _attachedOwner == owner)

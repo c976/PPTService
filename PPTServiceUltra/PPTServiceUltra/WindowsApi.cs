@@ -209,6 +209,31 @@ namespace PPTServiceUltra
 		[DllImport("user32.dll")]
 		public static extern IntPtr GetForegroundWindow();
 
+		/// <summary>
+		/// 返回指定窗口链上最后一个活动的弹出窗口；该窗口没有弹出窗口时返回它自身。
+		/// 用来判断演示程序是否弹了模态对话框（如 WPS 结束放映时问「是否保留笔迹」）。
+		/// </summary>
+		[DllImport("user32.dll")]
+		public static extern IntPtr GetLastActivePopup(IntPtr hWnd);
+
+		/// <summary>该窗口链上是否有活动的弹出窗口（模态对话框等）。</summary>
+		public static bool HasActivePopup(IntPtr hWnd)
+		{
+			if (hWnd == IntPtr.Zero)
+			{
+				return false;
+			}
+			try
+			{
+				IntPtr popup = GetLastActivePopup(hWnd);
+				return popup != IntPtr.Zero && popup != hWnd;
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
 		[DllImport("user32", EntryPoint = "mouse_event")]
 		public static extern int Mouse_event(int dwFlags, int dx, int dy, int cButtons, int dwExtraInfo);
 
