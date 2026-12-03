@@ -705,6 +705,13 @@ namespace PPTServiceUltra
 				AnnotationController.KeepToolbarFocus();
 				return;
 			}
+			// 演示程序此刻在用它自己的另一个窗口（模态对话框 / 编辑器），
+			// 例如 WPS 结束放映时弹的「是否保留笔迹」。此时不要把焦点抢回放映窗口，
+			// 否则两边互相顶，表现为两个窗口来回闪烁。
+			if (WindowStateHelper.IsPresentationUsingOtherWindow(PptOperator.Instance.SlideShowWindowIntPtr))
+			{
+				return;
+			}
 			WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);
 		}
 
@@ -897,7 +904,8 @@ namespace PPTServiceUltra
 				PlayHiddenRightCenterButtonGridStoryboard();
 				FridayReporter.ReportEventImmediately(EventID.PptShowBegin);
 				// 模拟放映时保持主窗口键盘焦点（ESC / 方向键翻页）。
-				if (!DebugMode.IsEnabled)
+				if (!DebugMode.IsEnabled &&
+					!WindowStateHelper.IsPresentationUsingOtherWindow(PptOperator.Instance.SlideShowWindowIntPtr))
 				{
 					WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);
 				}

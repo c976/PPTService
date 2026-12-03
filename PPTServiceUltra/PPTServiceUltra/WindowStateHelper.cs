@@ -18,6 +18,59 @@ namespace PPTServiceUltra
 
 		private static readonly StringBuilder Sb = new StringBuilder(1024);
 
+		/// <summary>
+		/// 演示程序此刻是否正在用自己的**其它**窗口（模态对话框、编辑器等）与用户交互。
+		///
+		/// WPS 用内置笔结束放映时会弹一个「是否保留笔迹」的模态框。这个对话框
+		/// 挂在**编辑窗口**上而不是放映窗口上，所以 GetLastActivePopup(放映窗口)
+		/// 查不到它——上一版用 HasActivePopup 判断只能覆盖一部分场景，
+		/// 表现为「焦点拉锯频率降低了但仍然存在」。
+		///
+		/// 判据：当前前台窗口属于演示程序进程（powerpnt / wpp），但不是放映窗口，
+		/// 且它是一个**有 Owner 的弹出窗口**（真正的对话框）。
+		/// 限定「有 Owner」是为了不误伤正常场景：放映时前台可能是演示程序的
+		/// 浮动工具条 / 编辑窗口这类普通顶层窗口，那种情况仍应正常维持层级。
+		/// </summary>
+		public static bool IsPresentationUsingOtherWindow(IntPtr showWindow)
+		{
+			if (showWindow == IntPtr.Zero)
+			{
+				return false;
+			}
+			try
+			{
+				IntPtr foreground = WindowsApi.GetForegroundWindow();
+				if (foreground == IntPtr.Zero || foreground == showWindow)
+				{
+					return false;
+				}
+				string processName = ProcessHelper.GetProcessNameByWindow(foreground);
+				if (string.IsNullOrEmpty(processName))
+				{
+					return false;
+				}
+				// 只认演示程序自己的窗口：第三方窗口在前台是正常情况，不该拦。
+				if (!ProcessHelper.IsOfficeProcessName(processName) &&
+					!ProcessHelper.IsWpsProcessName(processName))
+				{
+					return false;
+				}
+				// 必须是「有 Owner 的弹出窗口」才算对话框：
+				// 无 Owner 的普通顶层窗口（编辑窗口、浮动工具条）不算。
+				IntPtr owner = WindowsApi.GetWindow(foreground, GetWindowCmd.GwOwner);
+				if (owner == IntPtr.Zero)
+				{
+					return false;
+				}
+				// 前台是演示程序的另一个对话框 → 让位。
+				return true;
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
 		public static void UpdateWindowRect(Window window)
 		{
 			WindowRect rect;
@@ -210,6 +263,14 @@ namespace PPTServiceUltra
 				// 同时 WPS 自己会在编辑窗口与放映窗口之间反复切换焦点，
 				// 两者夹着我们的工具栏一起闪。
 				// 有弹窗时保持现状，等弹窗关闭后下一 tick 再恢复层级。
+				return;
+			}
+			if (IsPresentationUsingOtherWindow(owner))
+			{
+				// 演示程序此刻在前台的是它自己的另一个窗口（模态对话框 / 编辑器）。
+				// WPS 的「是否保留笔迹」对话框挂在编辑窗口上，用 HasActivePopup
+				// 查放映窗口查不到，必须按前台窗口所属进程来判断。
+				// 此时不抢层级，等它把前台拿回去后下一 tick 再恢复。
 				return;
 			}
 			if (_attachedWindow == hwnd && _attachedOwner == owner)
