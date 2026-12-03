@@ -765,6 +765,7 @@ namespace PPTServiceUltra
 			IRunningObjectTable table = null;
 			IEnumMoniker enumerator = null;
 			object best = null;
+			bool bestIsPreferred = false;
 			List<object> scanned = new List<object>();
 			HashSet<string> appMonikers = BuildApplicationMonikers();
 
@@ -844,12 +845,19 @@ namespace PPTServiceUltra
 						{
 							boundRank = rank;
 						}
-						if (rank > bestRank)
+						// 同分时优先选「新接口」moniker（{44720441-…A48}）。
+						// 实测：新版 WPS 会同时注册新旧两个 moniker，两者指向同一个 wpp.exe，
+						// 但**旧接口取到的 Slide 对象没有 Export 方法**（DISP_E_UNKNOWNNAME），
+						// 用它导出缩略图必然失败。EnumRunning 的枚举顺序不保证新旧顺序，
+						// 所以这里显式让新接口胜出。老版本 WPS 只有旧接口，仍然可用。
+						bool preferNew = IsPreferredAppMoniker(displayName);
+						if (rank > bestRank || (rank == bestRank && preferNew && !bestIsPreferred))
 						{
 							SafeRelease(best);
 							best = candidate;
 							candidate = null;
 							bestRank = rank;
+							bestIsPreferred = preferNew;
 						}
 					}
 					catch (Exception ex)
@@ -900,6 +908,22 @@ namespace PPTServiceUltra
 				}
 			}
 			return monikers;
+		}
+
+		/// <summary>
+		/// 是否是「优先使用」的演示程序 moniker。
+		/// 新版 WPS 的 {44720441-…A48}（新接口）优先于 {44720441-…A47}（旧接口）：
+		/// 两者指向同一个 wpp.exe，但旧接口取到的 Slide 对象没有 Export 方法，
+		/// 用它导出缩略图会抛 DISP_E_UNKNOWNNAME。
+		/// </summary>
+		private static bool IsPreferredAppMoniker(string displayName)
+		{
+			if (string.IsNullOrEmpty(displayName))
+			{
+				return false;
+			}
+			return displayName.IndexOf("{44720441-94BF-4940-926D-4F38FECF2A48}",
+				StringComparison.OrdinalIgnoreCase) >= 0;
 		}
 
 		private static bool IsPresentationMoniker(string displayName)
@@ -1357,13 +1381,8 @@ namespace PPTServiceUltra
 		/// </summary>
 		public bool ExportThumbnail(int slideIndex, string filePath, int width, int height)
 		{
-			// 入口日志：确认导出到底有没有被调用、被调用时 _slidesObject 是否就绪。
-			Log.WriteError("ROT ExportThumbnail 调用: 第 " + slideIndex + " 页, _slidesObject=" +
-				(_slidesObject == null ? "null" : "有") + ", _slidesCount=" + _slidesCount);
 			if (_slidesObject == null)
 			{
-				Log.WriteError("ROT ExportThumbnail: _slidesObject 为空（第 " + slideIndex +
-					" 页），说明没有取到 Presentation.Slides 集合");
 				return false;
 			}
 			object slide = null;
@@ -1378,21 +1397,15 @@ namespace PPTServiceUltra
 				}
 				if (slide == null)
 				{
-					Log.WriteError("ROT ExportThumbnail: 取不到第 " + slideIndex + " 页的 Slide 对象");
 					return false;
 				}
 				slide.GetType().InvokeMember("Export", BindingFlags.InvokeMethod, null, slide,
 					new object[] { filePath, "jpg", width, height });
-				if (!File.Exists(filePath))
-				{
-					Log.WriteError("ROT ExportThumbnail: 第 " + slideIndex + " 页导出后文件不存在 " + filePath);
-					return false;
-				}
-				return true;
+				return File.Exists(filePath);
 			}
 			catch (Exception ex)
 			{
-				Log.WriteError("ROT ExportThumbnail failed at " + slideIndex + ": " + ex.Message);
+				Log.WriteDebug("RotPptDriver export thumbnail failed at " + slideIndex + ": " + ex.Message);
 				return false;
 			}
 			finally
