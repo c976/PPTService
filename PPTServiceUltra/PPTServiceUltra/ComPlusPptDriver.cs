@@ -121,7 +121,28 @@ namespace PPTServiceUltra
 		public PpSlideShowPointerType PointerType
 		{
 			get { return _pointerType; }
-			set { _pointerType = value; }
+			set
+			{
+				_pointerType = value;
+				// 非自实现批注下，笔/橡皮靠 Office / WPS **原生**指针实现，
+				// 必须真正把 View.PointerType 写进演示程序，只改本地字段没有作用
+				// （COM 与 ROT 通道都是这么做的）。
+				// 参照 RotPptDriver 的做法：取 View 后用 SetProperty 写属性。
+				object view = GetProperty(_slideShowWindow, "View");
+				if (view == null)
+				{
+					return;
+				}
+				try
+				{
+					view.GetType().InvokeMember("PointerType", BindingFlags.SetProperty, null, view,
+						new object[] { (int)value });
+				}
+				catch (Exception ex)
+				{
+					Log.WriteDebug("ComPlus set PointerType failed: " + ex.Message);
+				}
+			}
 		}
 
 		public void Initialize()
@@ -596,16 +617,78 @@ namespace PPTServiceUltra
 			InvokeMember(_slideShowWindow, method, null);
 		}
 
+		/// <summary>
+		/// 设置 Office / WPS 原生笔的颜色。
+		/// 与 COM、ROT 通道保持一致：Office 不允许在非画笔态设笔色，
+		/// 所以先把指针切成画笔再写颜色。
+		/// </summary>
 		public void SetPointerColor(int color)
 		{
+			PointerType = PpSlideShowPointerType.ppSlideShowPointerPen;
+			object view = GetProperty(_slideShowWindow, "View");
+			if (view == null)
+			{
+				return;
+			}
+			try
+			{
+				object pointerColor = GetProperty(view, "PointerColor");
+				if (pointerColor == null)
+				{
+					return;
+				}
+				pointerColor.GetType().InvokeMember("RGB", BindingFlags.SetProperty, null, pointerColor,
+					new object[] { color });
+			}
+			catch (Exception ex)
+			{
+				Log.WriteDebug("ComPlus SetPointerColor failed: " + ex.Message);
+			}
+			// 不 Release view / pointerColor：它们是通过 Application 反射取出的 RCW，
+			// 与 Application 共享 COM 身份计数，提前释放会导致后续再取同一对象
+			// 报"COM 对象已分离"。
 		}
 
+		/// <summary>从 Office / WPS 读回当前原生笔颜色，供 UI 显示。</summary>
 		public void UpdatePointerColor()
 		{
+			object view = GetProperty(_slideShowWindow, "View");
+			object pointerColor = null;
+			try
+			{
+				pointerColor = GetProperty(view, "PointerColor");
+				if (pointerColor == null)
+				{
+					return;
+				}
+				int rgb = Convert.ToInt32(GetProperty(pointerColor, "RGB"), CultureInfo.InvariantCulture);
+				string text = (rgb & 0xFFFFFF).ToString("X6", CultureInfo.InvariantCulture);
+				Color color = Colors.Red;
+				color.R = Convert.ToByte(text.Substring(4, 2), 16);
+				color.G = Convert.ToByte(text.Substring(2, 2), 16);
+				color.B = Convert.ToByte(text.Substring(0, 2), 16);
+				PointerColor = color;
+			}
+			catch
+			{
+				// 放映窗口销毁途中取不到颜色属正常情况。
+			}
+			// 同上：反射取出的 RCW 不 Release。
 		}
 
+		/// <summary>
+		/// 复位原生笔颜色。本方法由 ShowEnd 调用，此时放映已结束、
+		/// _slideShowWindow 可能已失效，此时只复位缓存值，下次放映重新读取。
+		/// </summary>
 		public void ResetPointerColor()
 		{
+			Color color = PenSettings.DefaultColor;
+			PointerColor = color;
+			if (!IsShowing || _slideShowWindow == null)
+			{
+				return;
+			}
+			SetPointerColor((color.B << 16) | (color.G << 8) | color.R);
 		}
 
 		public void SetDebugSlideWindowHandle(IntPtr hwnd)

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
@@ -191,13 +191,24 @@ namespace PPTServiceUltra
 				}
 				return page > 0 && total > 0;
 			}
+			catch (Exception ex)
+			{
+				// COM 读取失败（放映窗口已销毁、对象已分离等）不能往上抛：
+				// 异常会冒到 PollOnceCore，导致本轮轮询整体中断、
+				// _isShowing 永远置不上 → 工具栏不显示、也没有任何降级机会。
+				Log.WriteDebug("WinEvent read slide info failed: " + ex.Message);
+				page = 0;
+				total = 0;
+				return false;
+			}
 			finally
 			{
-				// 只释放我们自己创建的对象；window/view/slide/slides 等是
-				// 从 Application 反射取出的 RCW，与 Application 共享身份计数，
-				// Release 后再取同一对象会报"COM 对象已分离"。
-				Release(presentation);
-				Release(app);
+				// 这里刻意不 Release 任何 RCW：
+				// window/view/slide/slides/app/presentation 都是通过 Application
+				// 反射取出的，与 Application 的 RCW 共享 COM 身份计数。
+				// 提前 Release 会让后续再取同一对象报"COM 对象已分离"，
+				// 表现为放映窗口取不到、页码读不出、工具栏不显示。
+				// 交由 GC 回收即可。
 			}
 		}
 
@@ -237,8 +248,6 @@ namespace PPTServiceUltra
 				}
 				finally
 				{
-					Release(presentation);
-					Release(app);
 				}
 			}
 			base.GotoSlide(target);
@@ -282,8 +291,6 @@ namespace PPTServiceUltra
 			finally
 			{
 				// view/window 是反射取出的 RCW，与 Application 共享身份计数，不 Release。
-				Release(presentation);
-				Release(app);
 			}
 		}
 
@@ -366,11 +373,9 @@ namespace PPTServiceUltra
 					{
 						return true;
 					}
-					Release(candidate);
 				}
 				catch
 				{
-					Release(candidate);
 				}
 				Guid clsid;
 				if (CLSIDFromProgID(progId, out clsid) == 0 && !tried.Contains(clsid))
@@ -381,7 +386,6 @@ namespace PPTServiceUltra
 					{
 						return true;
 					}
-					Release(candidate);
 				}
 			}
 			foreach (string text in clsids)
@@ -405,7 +409,6 @@ namespace PPTServiceUltra
 				{
 					return true;
 				}
-				Release(candidate);
 			}
 			return false;
 		}
@@ -435,7 +438,6 @@ namespace PPTServiceUltra
 						active = GetProperty(window, "Presentation");
 					}
 				}
-				Release(windows);
 			}
 			// 关键校验：这个 Application 必须真的有放映窗口，且放映窗口属于
 			// 目标窗口所在的软件。Office/WPS 同时打开时，两边都能通过

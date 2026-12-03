@@ -111,9 +111,18 @@ namespace PPTServiceUltra
                         IntPtr handle = FindPopupHandle(popup);
                         if (handle != IntPtr.Zero)
                         {
-                            // HWND_TOPMOST = -1；SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW = 0x43
-                            WindowsApi.SetWindowPos(handle, new IntPtr(-1), 0, 0, 0, 0, 0x0043);
-                            WindowsApi.SetForegroundWindow(handle);
+                            // HWND_TOPMOST = -1
+                            // SWP_NOACTIVATE(0x10) | SWP_NOMOVE(0x2) | SWP_NOSIZE(0x1) | SWP_SHOWWINDOW(0x40) = 0x53
+                            //
+                            // 必须带 SWP_NOACTIVATE：SetWindowPos 默认会激活目标窗口，
+                            // 触控下弹层刚打开、手指还没抬起时焦点就被抢走，
+                            // 随后 TouchUp 落到弹层时状态已乱 → 弹层直接收起、选项点不中。
+                            // 置顶即可解决「被全屏遮罩盖住、要点好几下才弹出来」的问题，
+                            // 无需激活窗口。
+                            WindowsApi.SetWindowPos(handle, new IntPtr(-1), 0, 0, 0, 0, 0x0053);
+                            // 不要再调 SetForegroundWindow：那会显式抢走焦点，
+                            // 在触控下同样导致弹层收起、选项无法选中（鼠标下正常、触控下失效）。
+                            // 键盘焦点由 WPF 的 Popup 自身管理，不依赖这里激活。
                         }
                     }
                     catch
