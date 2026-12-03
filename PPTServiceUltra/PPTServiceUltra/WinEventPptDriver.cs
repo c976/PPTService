@@ -4,6 +4,8 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Media;
+using Microsoft.Office.Interop.PowerPoint;
 
 namespace PPTServiceUltra
 {
@@ -103,7 +105,9 @@ namespace PPTServiceUltra
 		private void OnWinEvent(IntPtr hook, uint eventType, IntPtr hwnd,
 			int idObject, int idChild, uint eventThread, uint eventTime)
 		{
-			Application current = Application.Current;
+			// 用了 Microsoft.Office.Interop.PowerPoint 命名空间后 Application 有歧义，
+			// 这里明确指向 WPF 的 Application。
+			System.Windows.Application current = System.Windows.Application.Current;
 			if (current == null)
 			{
 				return;
@@ -321,6 +325,149 @@ namespace PPTServiceUltra
 				return;
 			}
 			base.Exit();
+		}
+
+		/// <summary>
+		/// 设置 Office / WPS **原生**指针类型（画笔 / 橡皮 / 鼠标）。
+		/// 非自实现批注模式下，笔与橡皮靠演示程序自己的原生指针实现，
+		/// 必须真正把 View.PointerType 写进去；只改本地字段没有任何作用
+		/// （基类的默认实现是空壳，COM 与 ROT 通道都是真调用）。
+		/// </summary>
+		public override PpSlideShowPointerType PointerType
+		{
+			get { return base.PointerType; }
+			set
+			{
+				base.PointerType = value;
+				object app;
+				object presentation;
+				if (!BindSlideApplication(_hwnd, out app, out presentation))
+				{
+					return;
+				}
+				object window = null;
+				object view = null;
+				try
+				{
+					window = MatchSlideWindow(app, _hwnd);
+					if (window == null)
+					{
+						return;
+					}
+					view = GetProperty(window, "View");
+					if (view == null)
+					{
+						return;
+					}
+					view.GetType().InvokeMember("PointerType", BindingFlags.SetProperty, null, view,
+						new object[] { (int)value });
+				}
+				catch (Exception ex)
+				{
+					Log.WriteDebug("WinEvent set PointerType failed: " + ex.Message);
+				}
+				// view/window 是反射取出的 RCW，与 Application 共享身份计数，不 Release。
+			}
+		}
+
+		/// <summary>
+		/// 设置原生笔颜色。Office 不允许在非画笔态设笔色，
+		/// 因此先把指针切成画笔再写颜色（与 COM、ROT 通道保持一致）。
+		/// </summary>
+		public override void SetPointerColor(int color)
+		{
+			PointerType = PpSlideShowPointerType.ppSlideShowPointerPen;
+			object app;
+			object presentation;
+			if (!BindSlideApplication(_hwnd, out app, out presentation))
+			{
+				return;
+			}
+			object window = null;
+			object view = null;
+			object pointerColor = null;
+			try
+			{
+				window = MatchSlideWindow(app, _hwnd);
+				if (window == null)
+				{
+					return;
+				}
+				view = GetProperty(window, "View");
+				if (view == null)
+				{
+					return;
+				}
+				pointerColor = GetProperty(view, "PointerColor");
+				if (pointerColor == null)
+				{
+					return;
+				}
+				pointerColor.GetType().InvokeMember("RGB", BindingFlags.SetProperty, null, pointerColor,
+					new object[] { color });
+			}
+			catch (Exception ex)
+			{
+				Log.WriteDebug("WinEvent SetPointerColor failed: " + ex.Message);
+			}
+		}
+
+		/// <summary>从 Office / WPS 读回当前原生笔颜色，供 UI 显示。</summary>
+		public override void UpdatePointerColor()
+		{
+			object app;
+			object presentation;
+			if (!BindSlideApplication(_hwnd, out app, out presentation))
+			{
+				return;
+			}
+			object window = null;
+			object view = null;
+			object pointerColor = null;
+			try
+			{
+				window = MatchSlideWindow(app, _hwnd);
+				if (window == null)
+				{
+					return;
+				}
+				view = GetProperty(window, "View");
+				if (view == null)
+				{
+					return;
+				}
+				pointerColor = GetProperty(view, "PointerColor");
+				if (pointerColor == null)
+				{
+					return;
+				}
+				int rgb = Convert.ToInt32(GetProperty(pointerColor, "RGB"), CultureInfo.InvariantCulture);
+				string text = (rgb & 0xFFFFFF).ToString("X6", CultureInfo.InvariantCulture);
+				Color color = Colors.Red;
+				color.R = Convert.ToByte(text.Substring(4, 2), 16);
+				color.G = Convert.ToByte(text.Substring(2, 2), 16);
+				color.B = Convert.ToByte(text.Substring(0, 2), 16);
+				PointerColor = color;
+			}
+			catch
+			{
+				// 放映窗口销毁途中取不到颜色属正常情况。
+			}
+		}
+
+		/// <summary>
+		/// 复位原生笔颜色。本方法由 ShowEnd 调用，此时放映已结束、
+		/// 放映窗口可能已失效，此时只复位缓存值，下次放映重新读取。
+		/// </summary>
+		public override void ResetPointerColor()
+		{
+			Color color = PenSettings.DefaultColor;
+			PointerColor = color;
+			if (!IsShowing)
+			{
+				return;
+			}
+			SetPointerColor((color.B << 16) | (color.G << 8) | color.R);
 		}
 
 		/// <summary>

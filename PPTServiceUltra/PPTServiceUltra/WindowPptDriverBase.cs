@@ -125,7 +125,13 @@ namespace PPTServiceUltra
 			set { _pointerColor = value; }
 		}
 
-		public PpSlideShowPointerType PointerType
+		/// <summary>
+		/// 指针类型（鼠标 / 画笔 / 橡皮）。
+		/// 基类的默认实现只改本地字段——非自实现批注模式下 Office / WPS 的原生
+		/// 笔与橡皮靠演示程序自己的 View.PointerType 实现，只改本地字段没有作用。
+		/// WinEvent 通道会覆写此属性，真正把值写进演示程序。
+		/// </summary>
+		public virtual PpSlideShowPointerType PointerType
 		{
 			get { return _pointerType; }
 			set { _pointerType = value; }
