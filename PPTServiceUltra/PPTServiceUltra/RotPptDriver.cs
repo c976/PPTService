@@ -299,7 +299,11 @@ namespace PPTServiceUltra
 			int count = GetSlideShowWindowCount(_app);
 			if (count <= 0)
 			{
-				if (TryWindowOnlyFallback(wpsShowHwnd))
+				// COM 看不到放映窗口 → 走窗口态兜底。
+				// 这里优先用本通道的 835 版标题匹配（wpsShowHwnd 来自公共检测，
+				// 在 WPS 下常常找不到），所以先试自有匹配再退回。
+				IntPtr windowOnlyHwnd = FindShowWindowForWindowOnly();
+				if (TryWindowOnlyFallback(windowOnlyHwnd))
 				{
 					return;
 				}
@@ -378,8 +382,40 @@ namespace PPTServiceUltra
 		/// 门禁只要求「当前不在窗口态」：ROT 绑上了对象但读不到放映窗口/页数时
 		/// （WPS 空壳对象的典型表现），窗口态必须能接管，否则工具栏完全不出现。
 		/// </summary>
+		/// <summary>
+		/// 本通道自有的放映窗口查找（不依赖公共的 ProcessHelper 检测）。
+		///
+		/// 公共检测按「标题前缀 / 窗口类 screenClass / 全屏」判断，取 Z 序最前的匹配者。
+		/// WPS 的放映窗口在这套判据下常常匹配不到（编辑窗口与放映窗口类名相同，
+		/// 标题前缀随版本变化），窗口态兜底因此拿不到句柄 → 工具栏不显示。
+		///
+		/// 这里按 835 版的做法自己实现一套：拿「演示文稿文件名 + 应用关键字」匹配标题，
+		/// 并且**只有唯一命中才采用**（多个候选说明有歧义，宁可放弃也不误绑到编辑窗口）。
+		/// </summary>
+		private IntPtr FindShowWindowForWindowOnly()
+		{
+			// ① 835 版标题匹配：需要 Application / Presentation 信息
+			if (_presentation != null && _app != null)
+			{
+				IntPtr matched = FindWindowByTitle(GetStringProperty(_presentation, "FullName"),
+					GetStringProperty(_app, "Name"));
+				if (matched != IntPtr.Zero)
+				{
+					return matched;
+				}
+			}
+			// ② 退回公共检测
+			return ProcessHelper.FindSlideShowWindow();
+		}
+
 		private bool TryWindowOnlyFallback(IntPtr hwnd)
 		{
+			if (hwnd == IntPtr.Zero)
+			{
+				// 窗口态自己找放映窗口：优先用本通道的 835 版标题匹配
+				// （文件名 + 应用关键字，且唯一命中才采用），失败再退回公共检测。
+				hwnd = FindShowWindowForWindowOnly();
+			}
 			if (hwnd == IntPtr.Zero || _windowOnlyShowing)
 			{
 				return false;
@@ -1036,6 +1072,12 @@ namespace PPTServiceUltra
 				{
 					return IntPtr.Zero;
 				}
+				// 窗口标题里通常只有文件名本体（不含扩展名）：
+				//   Office 放映窗口「PowerPoint 幻灯片放映  -   演示文稿1」
+				//   WPS   放映窗口「WPS Presentation Slide Show - [演示文稿1]」
+				// 而 presentationFullName 是「…\演示文稿1.pptx」。只用带扩展名的名字匹配会漏，
+				// 所以两个候选都试：先带扩展名（更精确），再退到去扩展名。
+				string fileNameNoExt = Path.GetFileNameWithoutExtension(fileName);
 				string keyword = applicationName.IndexOf("WPS", StringComparison.OrdinalIgnoreCase) >= 0
 					? "WPS"
 					: (applicationName.IndexOf("PowerPoint", StringComparison.OrdinalIgnoreCase) >= 0
@@ -1082,6 +1124,57 @@ namespace PPTServiceUltra
 					catch
 					{
 						// 单个窗口枚举失败不影响其它窗口。
+					}
+					return true;
+				}, IntPtr.Zero);
+
+				if (!conflicting && candidate != IntPtr.Zero)
+				{
+					return candidate;
+				}
+				if (conflicting)
+				{
+					// 带扩展名有歧义，退到去扩展名再试一次。
+					conflicting = false;
+					candidate = IntPtr.Zero;
+				}
+				if (string.IsNullOrWhiteSpace(fileNameNoExt) ||
+					string.Equals(fileNameNoExt, fileName, StringComparison.OrdinalIgnoreCase))
+				{
+					return IntPtr.Zero;
+				}
+				EnumWindows(delegate(IntPtr handle, IntPtr parameter)
+				{
+					try
+					{
+						if (!IsWindowVisible(handle))
+						{
+							return true;
+						}
+						int length = GetWindowTextLength(handle);
+						if (length <= 0)
+						{
+							return true;
+						}
+						StringBuilder text = new StringBuilder(length + 1);
+						GetWindowText(handle, text, text.Capacity);
+						string title = text.ToString();
+						if (title.IndexOf(fileNameNoExt, StringComparison.OrdinalIgnoreCase) >= 0 &&
+							(title.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0 ||
+							 title.IndexOf("WPS", StringComparison.OrdinalIgnoreCase) >= 0))
+						{
+							if (candidate == IntPtr.Zero)
+							{
+								candidate = handle;
+							}
+							else
+							{
+								conflicting = true;
+							}
+						}
+					}
+					catch
+					{
 					}
 					return true;
 				}, IntPtr.Zero);
@@ -1228,6 +1321,9 @@ namespace PPTServiceUltra
 		/// </summary>
 		public bool ExportThumbnail(int slideIndex, string filePath, int width, int height)
 		{
+			// 入口日志：确认导出到底有没有被调用、被调用时 _slidesObject 是否就绪。
+			Log.WriteError("ROT ExportThumbnail 调用: 第 " + slideIndex + " 页, _slidesObject=" +
+				(_slidesObject == null ? "null" : "有") + ", _slidesCount=" + _slidesCount);
 			if (_slidesObject == null)
 			{
 				Log.WriteError("ROT ExportThumbnail: _slidesObject 为空（第 " + slideIndex +
