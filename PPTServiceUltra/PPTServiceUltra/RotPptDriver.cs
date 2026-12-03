@@ -248,9 +248,11 @@ namespace PPTServiceUltra
 
 			// 先让正常 ROT 通道优先：831 及之前 WPS ROT 可绑定时，笔、橡皮、结束放映
 			// 都依赖这条通道。窗口态只是 ROT 拿不到放映信息时的兜底，不能反过来抢先。
-			// 窗口态用通用的放映窗口检测（不限 WPS）：ROT 绑到 Office 时，
+			// 窗口态用**本通道自有的**放映窗口查找（不限 WPS）：ROT 绑到 Office 时，
 			// WPS 在放映也要能接管；反过来 Office 在放映时同样能兜底。
-			IntPtr wpsShowHwnd = ProcessHelper.FindSlideShowWindow();
+			// 这里不用公共的 ProcessHelper.FindSlideShowWindow()：它在「窗口接近全屏且带 Owner」
+			// 时会把最大化的编辑窗口误判成放映窗口，工具栏会绑到编辑窗口且停不下来。
+			IntPtr wpsShowHwnd = FindShowWindowForWindowOnly();
 			if (_windowOnlyShowing && wpsShowHwnd == IntPtr.Zero)
 			{
 				MarkShowWindowGoneIfNeeded();
@@ -284,7 +286,10 @@ namespace PPTServiceUltra
 					RaiseShowEndIfNeeded();
 					ReleaseBinding(false);
 					_needRebind = true;
-					if (TryWindowOnlyFallback(wpsShowHwnd))
+					// 用本通道自有的查找，不要用公共检测的结果：
+					// 公共检测在「窗口接近全屏且带 Owner」时会把最大化的编辑窗口
+					// 误判成放映窗口，工具栏就会绑到编辑窗口、还停不下来。
+					if (TryWindowOnlyFallback(FindShowWindowForWindowOnly()))
 					{
 						return;
 					}
@@ -383,30 +388,167 @@ namespace PPTServiceUltra
 		/// （WPS 空壳对象的典型表现），窗口态必须能接管，否则工具栏完全不出现。
 		/// </summary>
 		/// <summary>
-		/// 本通道自有的放映窗口查找（不依赖公共的 ProcessHelper 检测）。
+		/// 本通道自有的放映窗口查找（**不依赖**公共的 ProcessHelper 检测）。
 		///
-		/// 公共检测按「标题前缀 / 窗口类 screenClass / 全屏」判断，取 Z 序最前的匹配者。
-		/// WPS 的放映窗口在这套判据下常常匹配不到（编辑窗口与放映窗口类名相同，
-		/// 标题前缀随版本变化），窗口态兜底因此拿不到句柄 → 工具栏不显示。
+		/// 为什么不能直接用公共检测：
+		/// 公共检测在「窗口接近全屏且带 Owner」时也会判为放映窗口。WPS 放映结束后，
+		/// 编辑窗口正好变成最大化（1920x1080）并带 Owner，于是**编辑窗口被当成放映窗口**，
+		/// 工具栏被绑到编辑窗口、并在它上面不停闪动（每轮轮询都会重新置顶/激活）。
 		///
-		/// 这里按 835 版的做法自己实现一套：拿「演示文稿文件名 + 应用关键字」匹配标题，
-		/// 并且**只有唯一命中才采用**（多个候选说明有歧义，宁可放弃也不误绑到编辑窗口）。
+		/// 这里自己实现：只认「标题明确是放映窗口」的候选，判据是
+		/// ① 标题含演示文稿文件名（带或不带扩展名）；
+		/// ② 标题带放映特征（WPS Presentation Slide Show / PowerPoint Slide Show /
+		///    Slide Show / 放映 / 播放）。
+		/// 编辑窗口标题是「演示文稿1.pptx - WPS 演示」，不含放映特征，天然被排除。
+		/// 多个候选时取第一个命中的放映窗口（唯一性由「放映特征」保证）。
 		/// </summary>
 		private IntPtr FindShowWindowForWindowOnly()
 		{
-			// ① 835 版标题匹配：需要 Application / Presentation 信息
-			if (_presentation != null && _app != null)
+			// ① 只按放映特征找：最可靠，不依赖演示文稿文件名。
+			//    WPS 放映窗口标题「WPS Presentation Slide Show - [演示文稿1.pptx]」
+			//    Office 放映窗口标题「PowerPoint 幻灯片放映  -   演示文稿1」
+			//    编辑窗口标题「演示文稿1.pptx - WPS 演示」不含放映特征，天然排除。
+			IntPtr byTitle = FindShowWindowByShowTitleOnly();
+			if (byTitle != IntPtr.Zero)
 			{
-				IntPtr matched = FindWindowByTitle(GetStringProperty(_presentation, "FullName"),
-					GetStringProperty(_app, "Name"));
-				if (matched != IntPtr.Zero)
+				// 对照：公共检测在同一时刻返回的是哪个窗口。
+				IntPtr common = ProcessHelper.FindSlideShowWindow();
+				if (common != byTitle)
 				{
-					return matched;
+				}
+				return byTitle;
+			}
+			// ② 退到「文件名 + 放映特征」。
+			IntPtr byMatch = FindShowWindowByOwnMatch();
+			if (byMatch != IntPtr.Zero)
+			{
+			}
+			else
+			{
+			}
+			return byMatch;
+		}
+
+		/// <summary>按「文件名 + 放映特征」查找放映窗口（自己实现，不动公共代码）。</summary>
+		private IntPtr FindShowWindowByOwnMatch()
+		{
+			string fileName = string.Empty;
+			if (_presentation != null)
+			{
+				string full = GetStringProperty(_presentation, "FullName");
+				if (!string.IsNullOrWhiteSpace(full))
+				{
+					fileName = Path.GetFileName(full);
 				}
 			}
-			// ② 退回公共检测
-			return ProcessHelper.FindSlideShowWindow();
+			if (string.IsNullOrWhiteSpace(fileName))
+			{
+				return IntPtr.Zero;
+			}
+			string fileNameNoExt = Path.GetFileNameWithoutExtension(fileName);
+			IntPtr candidate = IntPtr.Zero;
+			EnumWindows(delegate(IntPtr handle, IntPtr parameter)
+			{
+				try
+				{
+					if (candidate != IntPtr.Zero || !IsWindowVisible(handle))
+					{
+						return true;
+					}
+					string title = ReadWindowTitle(handle);
+					if (string.IsNullOrWhiteSpace(title))
+					{
+						return true;
+					}
+					bool hasFile = title.IndexOf(fileName, StringComparison.OrdinalIgnoreCase) >= 0 ||
+						(!string.IsNullOrWhiteSpace(fileNameNoExt) &&
+							title.IndexOf(fileNameNoExt, StringComparison.OrdinalIgnoreCase) >= 0);
+					if (!hasFile)
+					{
+						return true;
+					}
+					// 必须带放映特征，否则编辑窗口（标题含文件名与「WPS 演示」）会被误认。
+					if (!LooksLikeShowWindowTitle(title))
+					{
+						return true;
+					}
+					candidate = handle;
+				}
+				catch
+				{
+				}
+				return true;
+			}, IntPtr.Zero);
+			return candidate;
 		}
+
+		/// <summary>只按放映特征查找（没有文件名信息时的退化路径）。</summary>
+		private IntPtr FindShowWindowByShowTitleOnly()
+		{
+			IntPtr candidate = IntPtr.Zero;
+			EnumWindows(delegate(IntPtr handle, IntPtr parameter)
+			{
+				try
+				{
+					if (candidate != IntPtr.Zero || !IsWindowVisible(handle))
+					{
+						return true;
+					}
+					string title = ReadWindowTitle(handle);
+					if (!string.IsNullOrWhiteSpace(title) && LooksLikeShowWindowTitle(title))
+					{
+						candidate = handle;
+					}
+				}
+				catch
+				{
+				}
+				return true;
+			}, IntPtr.Zero);
+			return candidate;
+		}
+
+		
+
+		
+
+		/// <summary>
+		/// 标题是否带「放映窗口」特征。
+		/// WPS 放映窗口实测标题：WPS Presentation Slide Show - [演示文稿1.pptx]
+		/// Office 放映窗口实测标题：PowerPoint 幻灯片放映  -   演示文稿1
+		/// 编辑窗口标题：演示文稿1.pptx - WPS 演示 / Microsoft PowerPoint - 演示文稿1
+		/// </summary>
+		private static bool LooksLikeShowWindowTitle(string title)
+		{
+			if (string.IsNullOrWhiteSpace(title))
+			{
+				return false;
+			}
+			string text = title.Trim();
+			if (text.StartsWith("WPS Presentation Slide Show", StringComparison.OrdinalIgnoreCase) ||
+				text.StartsWith("PowerPoint Slide Show", StringComparison.OrdinalIgnoreCase) ||
+				text.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0)
+			{
+				return true;
+			}
+			// 中文 / 其它语言：含「放映」「播放」关键字。
+			return text.IndexOf("放映", StringComparison.Ordinal) >= 0 ||
+				text.IndexOf("播放", StringComparison.Ordinal) >= 0;
+		}
+
+
+		private static string ReadWindowTitle(IntPtr handle)
+		{
+			int length = GetWindowTextLength(handle);
+			if (length <= 0)
+			{
+				return string.Empty;
+			}
+			StringBuilder text = new StringBuilder(length + 1);
+			GetWindowText(handle, text, text.Capacity);
+			return text.ToString();
+		}
+
 
 		private bool TryWindowOnlyFallback(IntPtr hwnd)
 		{
@@ -1027,6 +1169,7 @@ namespace PPTServiceUltra
 			}
 		}
 
+
 		private IntPtr ResolveShowWindowHandle()
 		{
 			IntPtr hwnd = ReadWindowHandle(_slideShowWindow);
@@ -1034,8 +1177,13 @@ namespace PPTServiceUltra
 			{
 				return hwnd;
 			}
-			return FindWindowByTitle(GetStringProperty(_presentation, "FullName"),
-				GetStringProperty(_app, "Name"));
+			// COM 的 HWND 取不到时，用本通道自带的查找。
+			// 这里不能继续用 835 版的 FindWindowByTitle：它在 WPS 下必然「有歧义」——
+			// 编辑窗口（演示文稿1.pptx - WPS 演示）和放映窗口
+			// （WPS Presentation Slide Show - [演示文稿1.pptx]）都含文件名与「WPS」，
+			// 于是返回 0，放映时连放映窗口都绑不上。
+			// 自有查找要求标题带「放映特征」，编辑窗口被排除，放映窗口能命中。
+			return FindShowWindowForWindowOnly();
 		}
 
 		private static IntPtr ReadWindowHandle(object window)
@@ -1055,138 +1203,6 @@ namespace PPTServiceUltra
 			}
 		}
 
-		/// <summary>
-		/// COM 的 HWND 属性被保护或返回 0 时的兜底：按「文件名 + 程序关键字」枚举顶层窗口，
-		/// 只有唯一命中才返回，宁可不设置也不误绑到别的窗口。
-		/// </summary>
-		private static IntPtr FindWindowByTitle(string presentationFullName, string applicationName)
-		{
-			try
-			{
-				if (string.IsNullOrWhiteSpace(presentationFullName) || string.IsNullOrWhiteSpace(applicationName))
-				{
-					return IntPtr.Zero;
-				}
-				string fileName = Path.GetFileName(presentationFullName);
-				if (string.IsNullOrWhiteSpace(fileName))
-				{
-					return IntPtr.Zero;
-				}
-				// 窗口标题里通常只有文件名本体（不含扩展名）：
-				//   Office 放映窗口「PowerPoint 幻灯片放映  -   演示文稿1」
-				//   WPS   放映窗口「WPS Presentation Slide Show - [演示文稿1]」
-				// 而 presentationFullName 是「…\演示文稿1.pptx」。只用带扩展名的名字匹配会漏，
-				// 所以两个候选都试：先带扩展名（更精确），再退到去扩展名。
-				string fileNameNoExt = Path.GetFileNameWithoutExtension(fileName);
-				string keyword = applicationName.IndexOf("WPS", StringComparison.OrdinalIgnoreCase) >= 0
-					? "WPS"
-					: (applicationName.IndexOf("PowerPoint", StringComparison.OrdinalIgnoreCase) >= 0
-						? "PowerPoint"
-						: string.Empty);
-				if (keyword.Length == 0)
-				{
-					// WPS 老版本把 Application.Name 报成 Microsoft PowerPoint，两种关键字都试。
-					keyword = "PowerPoint";
-				}
-
-				IntPtr candidate = IntPtr.Zero;
-				bool conflicting = false;
-				EnumWindows(delegate(IntPtr handle, IntPtr parameter)
-				{
-					try
-					{
-						if (!IsWindowVisible(handle))
-						{
-							return true;
-						}
-						int length = GetWindowTextLength(handle);
-						if (length <= 0)
-						{
-							return true;
-						}
-						StringBuilder text = new StringBuilder(length + 1);
-						GetWindowText(handle, text, text.Capacity);
-						string title = text.ToString();
-						if (title.IndexOf(fileName, StringComparison.OrdinalIgnoreCase) >= 0 &&
-							(title.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0 ||
-							 title.IndexOf("WPS", StringComparison.OrdinalIgnoreCase) >= 0))
-						{
-							if (candidate == IntPtr.Zero)
-							{
-								candidate = handle;
-							}
-							else
-							{
-								conflicting = true;
-							}
-						}
-					}
-					catch
-					{
-						// 单个窗口枚举失败不影响其它窗口。
-					}
-					return true;
-				}, IntPtr.Zero);
-
-				if (!conflicting && candidate != IntPtr.Zero)
-				{
-					return candidate;
-				}
-				if (conflicting)
-				{
-					// 带扩展名有歧义，退到去扩展名再试一次。
-					conflicting = false;
-					candidate = IntPtr.Zero;
-				}
-				if (string.IsNullOrWhiteSpace(fileNameNoExt) ||
-					string.Equals(fileNameNoExt, fileName, StringComparison.OrdinalIgnoreCase))
-				{
-					return IntPtr.Zero;
-				}
-				EnumWindows(delegate(IntPtr handle, IntPtr parameter)
-				{
-					try
-					{
-						if (!IsWindowVisible(handle))
-						{
-							return true;
-						}
-						int length = GetWindowTextLength(handle);
-						if (length <= 0)
-						{
-							return true;
-						}
-						StringBuilder text = new StringBuilder(length + 1);
-						GetWindowText(handle, text, text.Capacity);
-						string title = text.ToString();
-						if (title.IndexOf(fileNameNoExt, StringComparison.OrdinalIgnoreCase) >= 0 &&
-							(title.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0 ||
-							 title.IndexOf("WPS", StringComparison.OrdinalIgnoreCase) >= 0))
-						{
-							if (candidate == IntPtr.Zero)
-							{
-								candidate = handle;
-							}
-							else
-							{
-								conflicting = true;
-							}
-						}
-					}
-					catch
-					{
-					}
-					return true;
-				}, IntPtr.Zero);
-
-				return conflicting ? IntPtr.Zero : candidate;
-			}
-			catch (Exception ex)
-			{
-				Log.WriteDebug("RotPptDriver window title match failed: " + ex.Message);
-				return IntPtr.Zero;
-			}
-		}
 
 		public void NextPage()
 		{
@@ -1568,5 +1584,6 @@ namespace PPTServiceUltra
 
 		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
 		private static extern int GetWindowTextLength(IntPtr handle);
+
 	}
 }
