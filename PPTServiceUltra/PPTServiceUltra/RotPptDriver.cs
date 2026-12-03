@@ -67,8 +67,6 @@ namespace PPTServiceUltra
 		// 缩略图导出必须直接对这个对象调用 Export。
 		private object _slidesObject;
 		private List<Slide> _slides = new List<Slide>();
-		/// <summary>本场放映是否已尝试加载过 Slides 列表（懒加载只做一次，避免反复重试）。</summary>
-		private bool _slidesLoadAttempted;
 		private IntPtr _hwnd;
 		private int _slidesCount;
 		private int _currentPage;
@@ -136,23 +134,7 @@ namespace PPTServiceUltra
 
 		public List<Slide> Slides
 		{
-			get
-			{
-				// 懒加载：LoadSlides 会对**每一页**做一次后期绑定 COM 调用，
-				// 页数多时（几十上百页）在 UI 线程上同步执行会明显卡顿
-				// （表现为工具栏与设置窗口无响应）。
-				// 缩略图导出的主路径 ExportThumbnail 走 _slidesObject，不依赖本列表；
-				// 本列表只在确实被访问时才填充，且**每场放映最多加载一次**——
-				// 不加限制的话，ROT 强转失败拿到空列表时会每次访问都重试，
-				// 反而比原来更慢。
-				// 不依赖 IsShowing：放映结束后本列表仍可能被缩略图导出用到。
-				if (!_slidesLoadAttempted && _slides.Count == 0 && _presentation != null)
-				{
-					_slidesLoadAttempted = true;
-					_slides = LoadSlides(_presentation);
-				}
-				return _slides;
-			}
+			get { return _slides; }
 		}
 
 		public PpSlideShowRangeType ShowRangeType
@@ -453,11 +435,7 @@ namespace PPTServiceUltra
 		{
 			_pptFilePath = GetStringProperty(_presentation, "FullName");
 			_slidesObject = GetProperty(_presentation, "Slides");
-			// 不在这里同步加载全部页：LoadSlides 每页一次 COM 调用，
-			// 页数多时会把 UI 线程堵住几百毫秒（工具栏/设置窗口卡顿）。
-			// Slides 属性已改为懒加载，真正要用时再填充。
-			_slides = new List<Slide>();
-			_slidesLoadAttempted = false;
+			_slides = LoadSlides(_presentation);
 			_slidesCount = GetSlidesCount(_presentation);
 			_currentPage = GetCurrentPage(_slideShowWindow);
 			_hwnd = ResolveShowWindowHandle();

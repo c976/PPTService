@@ -606,6 +606,20 @@ namespace PPTServiceUltra
 			}
 			SyntacticSugar.TryCatchAction(() =>
 			{
+				// 缩略图列表项数与实际页数不一致时重建。
+				//
+				// COM 首次就绪需要一两秒，InitListBoxItem()（只在 AnalyzePpt 末尾调一次）
+				// 执行时 PptOperator.Instance.SlidesCount 可能还是 1，
+				// 于是缩略图面板只建了 1 项；等 COM 就绪、拿到真实页数后没人重建，
+				// 表现为「页码读出来了但缩略图列表还是只有一页」。
+				// _isAnalyzing 为 true 时本方法直接返回，所以走到这里说明分析已完成、
+				// 缩略图字典已就绪，重建不会得到空列表。
+				int total = PptOperator.Instance.SlidesCount;
+				if (total > 1 && SlideItems != null && SlideItems.Count < total)
+				{
+					InitListBoxItem();
+				}
+
 				_currentPageIndex = PptOperator.Instance.CurrentShowPosition;
 				if (_currentPageIndex <= PptOperator.Instance.SlidesCount)
 				{
@@ -989,10 +1003,37 @@ namespace PPTServiceUltra
 			{
 				if (files[i] != null && !(SlideItems[i].IsPptThumbnail == "True"))
 				{
-					BitmapImage bitmapImage = new BitmapImage(new Uri(files[i]));
+					BitmapImage bitmapImage = LoadThumbnailBitmap(files[i]);
 					SlideItems[i].BitmapImage = bitmapImage;
 					SlideItems[i].IsPptThumbnail = "True";
 				}
+			}
+		}
+
+		/// <summary>
+		/// 载入缩略图位图。
+		///
+		/// 默认的 new BitmapImage(uri) 用的是 BitmapCacheOption.OnDemand ——
+		/// **不缓存解码后的像素数据**，列表每次重绘/滚动都会重新解码，
+		/// 页数多时在 UI 线程上反复解码，表现为工具栏与设置窗口卡顿。
+		/// 改成 OnLoad：解码一次并缓存，之后渲染直接复用。
+		/// Freeze 让它成为不可变对象，便于跨线程使用。
+		/// </summary>
+		private static BitmapImage LoadThumbnailBitmap(string filePath)
+		{
+			try
+			{
+				BitmapImage bitmap = new BitmapImage();
+				bitmap.BeginInit();
+				bitmap.CacheOption = BitmapCacheOption.OnLoad;
+				bitmap.UriSource = new Uri(filePath);
+				bitmap.EndInit();
+				bitmap.Freeze();
+				return bitmap;
+			}
+			catch
+			{
+				return null;
 			}
 		}
 
@@ -1003,7 +1044,7 @@ namespace PPTServiceUltra
 			{
 				Index = index,
 				IsPptThumbnail = flag.ToString(),
-				BitmapImage = (flag ? new BitmapImage(new Uri(filePath)) : null)
+				BitmapImage = (flag ? LoadThumbnailBitmap(filePath) : null)
 			};
 			SlideItems.Add(item);
 		}

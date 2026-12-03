@@ -43,6 +43,21 @@ namespace PPTServiceUltra
 
 		private static readonly object AnalyzeLocker = new object();
 
+		/// <summary>
+		/// 强制 GC 的页数阈值。
+		///
+		/// GC.Collect() + GC.WaitForPendingFinalizers() 是**阻塞式全 GC**：
+		/// 会挂起进程里所有线程（包括 WPF 的 UI 线程），直到所有终结器跑完。
+		/// AnalyzeAsync 逐页导出缩略图时每页都会走一次 PptExportRangeImage，
+		/// 原来在它的 finally 里无条件 GC，于是「打开 N 页的 PPT」= **N 次全 GC**，
+		/// 表现为工具栏与设置窗口反复卡死（页数越多越明显）。
+		/// 改成累计到阈值才 GC 一次，N 页只触发 N/16 次。
+		/// </summary>
+		private const int GcPageThreshold = 16;
+
+		/// <summary>距上次强制 GC 已导出的页数。</summary>
+		private static int _pagesSinceLastGc;
+
 		public static Dictionary<int, string> AnalyzedIndexAndThumbnailFilePathDictionary = new Dictionary<int, string>();
 
 		private static readonly Dictionary<string, string> ThumbnailFilePathDictionary = new Dictionary<string, string>();
@@ -240,13 +255,31 @@ namespace PPTServiceUltra
 				{
 					imageFiles = new List<string>();
 				}
-				finally
-				{
-					IsBreakExport = false;
-					_isAnalyzingAll = false;
-					GarbageCollection.Collect();
-				}
+finally
+			{
+				IsBreakExport = false;
+				_isAnalyzingAll = false;
+				// 整批导出结束，做一次全 GC 收尾即可（不是每页都做）。
+				_pagesSinceLastGc = 0;
+				GarbageCollection.Collect();
 			}
+		}
+		}
+
+		/// <summary>
+		/// 累计导出的页数达到阈值时才做一次阻塞式全 GC。
+		/// 见 GcPageThreshold 的说明：每页一次全 GC 会反复冻结 UI 线程，
+		/// 表现为页数越多、工具栏与设置窗口越卡。
+		/// </summary>
+		private static void CollectGarbageIfNeeded()
+		{
+			_pagesSinceLastGc++;
+			if (_pagesSinceLastGc < GcPageThreshold)
+			{
+				return;
+			}
+			_pagesSinceLastGc = 0;
+			GarbageCollection.Collect();
 		}
 
 		public static bool PptExportRangeImage(string pptFilePath, Action<double> exportProgress, int startIndex, int range = 4)
@@ -299,11 +332,13 @@ namespace PPTServiceUltra
 				{
 					return false;
 				}
-				finally
-				{
-					GarbageCollection.Collect();
-				}
-				return true;
+finally
+			{
+				// 逐页导出时不能每页都做阻塞式全 GC（会冻结 UI 线程），
+				// 改成累计到阈值才做一次。
+				CollectGarbageIfNeeded();
+			}
+			return true;
 			}
 		}
 
