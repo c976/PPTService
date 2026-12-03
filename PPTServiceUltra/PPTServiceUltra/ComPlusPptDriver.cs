@@ -311,14 +311,12 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
-		/// 参照 Pinco：逐个尝试 ProgID / CLSID 拿已运行的 Application，
-		/// 全部保留而不是命中一个就停。
-		/// </summary>
-		/// <summary>
 		/// 已缓存的 Application 是否仍然可用。
-		/// 判据：对象仍是 COM 对象，且读取一个轻量属性不抛异常。
-		/// Office / WPS 重启后旧的 RCW 会失效（访问抛"COM 对象已分离"），
-		/// 此时返回 false 触发重新绑定。
+		/// Office / WPS 重启后旧的 RCW 会失效，此时访问它会抛
+		/// "COM 对象已分离"（0x80010108）。判据必须能**看见这个异常**，
+		/// 所以这里直接用 InvokeMember 而不是 GetProperty —— GetProperty 内部
+		/// 把异常吞掉返回 null，那样失效的 RCW 也会被判为"可用"，
+		/// 缓存就再也刷新不了（Office 重启后 COM增强通道彻底失效）。
 		/// </summary>
 		private bool AreAppsUsable()
 		{
@@ -334,8 +332,9 @@ namespace PPTServiceUltra
 					{
 						return false;
 					}
-					// 读一个最便宜的属性确认对象还活着。
-					GetProperty(candidate.Application, "SlideShowWindows");
+					// 读一个最便宜的属性确认对象还活着；异常必须冒出来。
+					candidate.Application.GetType().InvokeMember("SlideShowWindows",
+						BindingFlags.GetProperty, null, candidate.Application, null);
 				}
 				catch
 				{
@@ -345,6 +344,10 @@ namespace PPTServiceUltra
 			return true;
 		}
 
+		/// <summary>
+		/// 参照 Pinco：逐个尝试 ProgID / CLSID 拿已运行的 Application，
+		/// 全部保留而不是命中一个就停。
+		/// </summary>
 		private void BindApplications()
 		{
 			List<Guid> tried = new List<Guid>();

@@ -171,15 +171,11 @@ namespace PPTServiceUltra
 					// 与通用检测同一套判据：标题 / 窗口类 / 全屏。
 					bool titleMatch = IsSlideShowTitle(title);
 					bool classMatch = IsSlideShowClassName(className.ToString());
-					// 全屏判据必须排除「编辑窗口」：WPS/Office 编辑窗口最大化后尺寸接近全屏，
-					// 会被误判成放映窗口；而 EnumWindows 取的是 Z 序最前的匹配者，
-					// 编辑窗口一旦被抬到前面就会被当成放映窗口 → 工具栏绑到编辑窗口、层级锁死。
 					bool fullScreenMatch = IsFullScreenSlideShowWindow(handle) &&
-					!LooksLikeEditorWindow(title) &&
-					(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
+						(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
 					if (titleMatch || classMatch || fullScreenMatch)
 					{
-					found = handle;
+						found = handle;
 					}
 					return true;
 				}, IntPtr.Zero);
@@ -220,28 +216,6 @@ namespace PPTServiceUltra
 			bool hasAppPrefix = text.StartsWith("WPS", StringComparison.OrdinalIgnoreCase) ||
 				text.StartsWith("PowerPoint", StringComparison.OrdinalIgnoreCase);
 			return hasSlideKeyword && hasAppPrefix && !IsPresenterTitle(text);
-		}
-
-		/// <summary>
-		/// 是否像「演示程序的编辑窗口」而不是放映窗口。
-		/// WPS 编辑窗口标题形如「演示文稿1 - WPS 演示」，Office 编辑窗口形如
-		/// 「Microsoft PowerPoint - 演示文稿1」，都不含放映/播放关键字。
-		/// 编辑窗口最大化后尺寸接近全屏，会让「全屏」判据误判成放映窗口，
-		/// 再叠加 EnumWindows 取 Z 序最前匹配者，就会把编辑窗口当成放映窗口，
-		/// 导致工具栏被绑到编辑窗口、层级错乱且焦点锁死。
-		/// </summary>
-		private static bool LooksLikeEditorWindow(string title)
-		{
-			if (string.IsNullOrEmpty(title))
-			{
-				// 无标题的窗口可能是 Office 新建文件窗口，同样按编辑窗口处理。
-				return true;
-			}
-			string text = title.Trim();
-			bool hasSlideKeyword = text.IndexOf("放映", StringComparison.Ordinal) >= 0 ||
-				text.IndexOf("播放", StringComparison.Ordinal) >= 0 ||
-				text.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0;
-			return !hasSlideKeyword;
 		}
 
 		/// <summary>演讲者视图标题判定，参照 ClassroomAnnotation 的 Native.IsPresenter。</summary>
@@ -406,11 +380,11 @@ namespace PPTServiceUltra
 			string title = text.ToString();
 			StringBuilder className = new StringBuilder(256);
 			GetClassName(handle, className, className.Capacity);
-				// 与通用检测同一套判据：标题 / 窗口类(screenClass) / 全屏(有 Owner 或空标题)。
-				if (IsSlideShowTitle(title) || IsSlideShowClassName(className.ToString()))
-				{
+			// 与通用检测同一套判据：标题 / 窗口类(screenClass) / 全屏(有 Owner 或空标题)。
+			if (IsSlideShowTitle(title) || IsSlideShowClassName(className.ToString()))
+			{
 				return true;
-				}
+			}
 			return IsFullScreenSlideShowWindow(handle) &&
 				(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
 		}
@@ -493,15 +467,11 @@ namespace PPTServiceUltra
 					GetClassName(handle, className, className.Capacity);
 					// 839 版的三判据：标题 / 窗口类(screenClass) / 全屏。
 					// 类名只认 screenClass，避免 WPS 编辑窗口与 logo 屏（Qt5QWindowIcon）误判；
-					// 全屏必须「有 Owner 或标题为空」，避免 Office 新建文件窗口误判；
-					// 并且必须排除「编辑窗口」：WPS/Office 编辑窗口最大化后接近全屏，
-					// 会被误判成放映窗口；EnumWindows 取 Z 序最前的匹配者，
-					// 编辑窗口被抬到前面时就会被当成放映窗口 → 工具栏绑到编辑窗口、层级锁死。
+					// 全屏必须「有 Owner 或标题为空」，避免 Office 新建文件窗口误判。
 					bool titleMatch = IsSlideShowTitle(title);
 					bool classMatch = IsSlideShowClassName(className.ToString());
 					bool fullScreenMatch = IsFullScreenSlideShowWindow(handle) &&
-					!LooksLikeEditorWindow(title) &&
-					(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
+						(GetWindow(handle, GwOwner) != IntPtr.Zero || title.Length == 0);
 					if (titleMatch || classMatch || fullScreenMatch)
 					{
 						found = handle;
