@@ -181,19 +181,31 @@ namespace PPTServiceUltra
 					page = ToInt(GetProperty(view, "CurrentShowPosition"));
 				}
 				// 总页数：优先用放映窗口自己的 Presentation（空壳 Application 拿不到），
-				// 退而用绑定的 Application 的 ActivePresentation。
+				// 退而用绑定的 Application 的 ActivePresentation，
+				// 再退而用窗口的 Presentation 的 Slides。
 				object windowPresentation = GetProperty(window, "Presentation");
 				if (windowPresentation != null)
 				{
 					slides = GetProperty(windowPresentation, "Slides");
 					total = ToInt(GetProperty(slides, "Count"));
 				}
-				else if (presentation != null)
+				if (total <= 0 && presentation != null)
 				{
 					slides = GetProperty(presentation, "Slides");
 					total = ToInt(GetProperty(slides, "Count"));
 				}
-				return page > 0 && total > 0;
+				if (total <= 0)
+				{
+					// 再退一步：直接从放映窗口对象取 Slides。
+					slides = GetProperty(window, "Slides");
+					total = ToInt(GetProperty(slides, "Count"));
+				}
+				// 只要页码取到就算成功。
+				// 原来要求 page > 0 && total > 0，总页数取不到时会把**页码一起丢掉**，
+				// ApplyComSlideInfo 根本不被调用 → 缩略图页码一直停在 1/1，
+				// 表现为「页码读出来了但缩略图页码有概率还是只有一页」。
+				// ApplyComSlideInfo 内部对 total > 0 才更新总页数，两者本就独立。
+				return page > 0;
 			}
 			catch (Exception ex)
 			{

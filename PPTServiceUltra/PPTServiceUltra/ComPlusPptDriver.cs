@@ -200,12 +200,21 @@ namespace PPTServiceUltra
 
 		private void PollOnceCore()
 		{
-			// 参照 Pinco：每次都重新取 Application，不长期持有缓存的 RCW。
-			// 原因：本机 COM 损坏时，早先缓存的 RCW 会因共享身份计数被提前释放，
-			// 后续再访问同一对象会报"COM 对象已分离"→ 放映窗口永远取不到、
-			// 工具栏不显示。现取现用与 Pinco 行为一致，也不会被脏 RCW 拖累。
-			_apps.Clear();
-			BindApplications();
+			// 绑定策略：缓存 _apps，只在「还没绑上」或「绑定的对象已失效」时重绑。
+			//
+			// 之前每 200ms 都 _apps.Clear() + BindApplications()，一次绑定要走
+			// 3 个 ProgID ×2 + 3 个固定 CLSID，最多 9 次 ROT/CLSID 绑定调用，
+			// 折合每秒 45 次；再加每轮 20~30 次属性读取，全部同步跑在 UI 线程上，
+			// WPS 放映大文档时会明显卡住（工具栏/设置窗口无响应）。
+			//
+			// 缓存不会带来「脏 RCW」问题：这些 RCW 只被读取、从不 Release，
+			// CLR 侧引用计数不归零，跨轮次始终可用；真失效时（Office/WPS 重启）
+			// 由 AreAppsUsable() 检出并重绑。
+			if (!AreAppsUsable())
+			{
+				_apps.Clear();
+				BindApplications();
+			}
 
 			// 参照 Pinco：Office 与 WPS 各自独立持有 dispatch，放映状态以
 			// SlideShowWindows 为准。谁有放映窗口就用谁，避免绑错应用。
@@ -305,6 +314,37 @@ namespace PPTServiceUltra
 		/// 参照 Pinco：逐个尝试 ProgID / CLSID 拿已运行的 Application，
 		/// 全部保留而不是命中一个就停。
 		/// </summary>
+		/// <summary>
+		/// 已缓存的 Application 是否仍然可用。
+		/// 判据：对象仍是 COM 对象，且读取一个轻量属性不抛异常。
+		/// Office / WPS 重启后旧的 RCW 会失效（访问抛"COM 对象已分离"），
+		/// 此时返回 false 触发重新绑定。
+		/// </summary>
+		private bool AreAppsUsable()
+		{
+			if (_apps.Count == 0)
+			{
+				return false;
+			}
+			foreach (BoundApp candidate in _apps)
+			{
+				try
+				{
+					if (!Marshal.IsComObject(candidate.Application))
+					{
+						return false;
+					}
+					// 读一个最便宜的属性确认对象还活着。
+					GetProperty(candidate.Application, "SlideShowWindows");
+				}
+				catch
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
 		private void BindApplications()
 		{
 			List<Guid> tried = new List<Guid>();

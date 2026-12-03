@@ -134,7 +134,19 @@ namespace PPTServiceUltra
 
 		public List<Slide> Slides
 		{
-			get { return _slides; }
+			get
+			{
+				// 懒加载：LoadSlides 会对**每一页**做一次后期绑定 COM 调用，
+				// 页数多时（几十上百页）在 UI 线程上同步执行会明显卡顿
+				// （表现为工具栏与设置窗口无响应）。
+				// 缩略图导出的主路径 ExportThumbnail 走 _slidesObject，不依赖本列表；
+				// 本列表只在确实被访问时才填充，且每场放映只填一次。
+				if (_slides.Count == 0 && _presentation != null && IsShowing)
+				{
+					_slides = LoadSlides(_presentation);
+				}
+				return _slides;
+			}
 		}
 
 		public PpSlideShowRangeType ShowRangeType
@@ -435,7 +447,10 @@ namespace PPTServiceUltra
 		{
 			_pptFilePath = GetStringProperty(_presentation, "FullName");
 			_slidesObject = GetProperty(_presentation, "Slides");
-			_slides = LoadSlides(_presentation);
+			// 不在这里同步加载全部页：LoadSlides 每页一次 COM 调用，
+			// 页数多时会把 UI 线程堵住几百毫秒（工具栏/设置窗口卡顿）。
+			// Slides 属性已改为懒加载，真正要用时再填充。
+			_slides = new List<Slide>();
 			_slidesCount = GetSlidesCount(_presentation);
 			_currentPage = GetCurrentPage(_slideShowWindow);
 			_hwnd = ResolveShowWindowHandle();
