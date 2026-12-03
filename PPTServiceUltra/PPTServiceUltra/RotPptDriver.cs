@@ -69,6 +69,11 @@ namespace PPTServiceUltra
 		private List<Slide> _slides = new List<Slide>();
 		private IntPtr _hwnd;
 		private int _slidesCount;
+		/// <summary>
+		/// 本地记录的指针类型。WPS 的 View 不提供 PointerType 成员，
+		/// 读不到时用它兜底，避免工具栏把用户刚选的笔/橡皮复位成鼠标。
+		/// </summary>
+		private PpSlideShowPointerType _pointerType = PpSlideShowPointerType.ppSlideShowPointerNone;
 		private int _currentPage;
 		private string _pptFilePath;
 		private bool _isShowing;
@@ -172,11 +177,17 @@ namespace PPTServiceUltra
 				try
 				{
 					int value = Convert.ToInt32(GetProperty(view, "PointerType"), CultureInfo.InvariantCulture);
-					return (PpSlideShowPointerType)value;
+					_pointerType = (PpSlideShowPointerType)value;
+					return _pointerType;
 				}
 				catch
 				{
-					return PpSlideShowPointerType.ppSlideShowPointerNone;
+					// 读不到时回退到本地记录值。
+					// WPS 的 View 根本没有 PointerType 成员（DISP_E_UNKNOWNNAME），
+					// 原先这里返回 None，而 MainWindow 的 300ms 定时器会用通道读回的
+					// 值刷新工具栏 → 用户刚点的笔/橡皮立刻被复位成「鼠标」，
+					// 表现为「笔和橡皮调不出来」。
+					return _pointerType;
 				}
 				finally
 				{
@@ -185,6 +196,7 @@ namespace PPTServiceUltra
 			}
 			set
 			{
+				_pointerType = value;
 				object view = GetProperty(_slideShowWindow, "View");
 				try
 				{
@@ -630,6 +642,14 @@ namespace PPTServiceUltra
 			_slidesObject = GetProperty(_presentation, "Slides");
 			_slides = LoadSlides(_presentation);
 			_slidesCount = GetSlidesCount(_presentation);
+			// 初始化缩略图分析器：设置缩略图保存目录并初始化「已分析页」字典。
+			// 之前只有 COM 通道在 SlideShowBegin 里调过这里，ROT 通道漏掉 →
+			// ThumbnailFilePath 为空，ExportOneThumbnail 无处可写，
+			// 缩略图面板只剩占位图。
+			if (!string.IsNullOrWhiteSpace(_pptFilePath))
+			{
+				PptAnalyzer.InitPptAnalyzer(_pptFilePath);
+			}
 			_currentPage = GetCurrentPage(_slideShowWindow);
 			_hwnd = ResolveShowWindowHandle();
 			if (_hwnd != IntPtr.Zero)
