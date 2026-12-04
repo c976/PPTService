@@ -227,11 +227,17 @@ namespace PPTServiceUltra
 			}
 			if (activeApp == null || window == null)
 			{
-				// COM 拿不到放映窗口时（Pinco 同款兜底），用放映窗口检测兜住显示，
+				// COM 拿不到放映窗口时（Pinco 同款兜底），用本通道自建的窗口查找兜住显示，
 				// 页码仍是 1/1，但不会出现"COM增强通道完全没反应"的情况。
-				// 标题判据本身按 ClassroomAnnotation 规则判定（多语言可用），
-				// WPS 编辑窗口、Office 新建文件窗口、WPS logo 屏都不会被误判成放映。
-				IntPtr fallbackHwnd = ProcessHelper.FindSlideShowWindow();
+				// 查找只认「放映特征标题」，并要求窗口属于演示程序进程：
+				// 公共检测的「接近全屏 + 有 Owner」判据会把最大化的编辑窗口
+				// （WPS 演示 / PowerPoint 编辑窗口最大化后占满整屏）误判成放映窗口，
+				// 工具栏于是绑到编辑窗口上、层级错乱。参考 ROT 通道的做法，这里不动公共代码。
+				IntPtr fallbackHwnd = FindShowWindowByShowTitle();
+				if (fallbackHwnd == IntPtr.Zero)
+				{
+					fallbackHwnd = FindShowWindowByShowTitleAndFile(CurrentFileName());
+				}
 				if (fallbackHwnd == IntPtr.Zero)
 				{
 					RaiseShowEndIfNeeded();
@@ -568,28 +574,30 @@ namespace PPTServiceUltra
 		/// 本 Application 属于哪个产品由**绑它用的 ProgID** 决定（绑定时已知），
 		/// 不需要从 Path 推断。
 		/// </summary>
-		private static IntPtr ResolveShowWindowByDetection(bool appIsWps)
+		private IntPtr ResolveShowWindowByDetection(bool appIsWps)
 		{
-			// 优先用本通道自带的「放映特征标题」查找。
+			// 查找方式与 ROT 通道一致：本通道自建「放映特征标题」查找，不走公共检测。
 			//
-			// 公共的 ProcessHelper.FindSlideShowWindow() 的「全屏」判据
-			//（接近全屏 + 有 Owner）会把**最大化的 WPS 编辑窗口**误判成放映窗口，
-			// 于是工具栏绑到编辑窗口上、层级错乱。ROT 通道早就为此改用自建查找。
-			// 这里同样自建一套，不动公共代码。
+			// 为什么不用公共的 ProcessHelper.FindSlideShowWindow()：
+			// 它的「全屏」判据是「接近占满显示器 + 有 Owner 或标题为空」，
+			// **最大化**的编辑窗口同样满足（最大化后接近占满屏幕、且带 Owner），
+			// 于是编辑窗口被当成放映窗口 → 工具栏绑到编辑窗口上、层级错乱。
+			// 放映窗口与编辑窗口的真正区别在标题：编辑窗口标题是
+			// 「演示文稿1.pptx - WPS 演示」，不含任何放映特征，天然被排除。
 			IntPtr own = FindShowWindowByShowTitle();
-			if (own != IntPtr.Zero)
+			if (own == IntPtr.Zero)
 			{
-				return own;
+				// 第二级：标题同时含「放映特征」与本场演示文稿文件名（ROT 通道同思路）。
+				own = FindShowWindowByShowTitleAndFile(CurrentFileName());
 			}
-			IntPtr hwnd = ProcessHelper.FindSlideShowWindow();
-			if (hwnd == IntPtr.Zero)
+			if (own == IntPtr.Zero)
 			{
 				return IntPtr.Zero;
 			}
-			string windowProcessName = ProcessHelper.GetProcessNameByWindow(hwnd);
+			string windowProcessName = ProcessHelper.GetProcessNameByWindow(own);
 			if (string.IsNullOrWhiteSpace(windowProcessName))
 			{
-				return hwnd;
+				return own;
 			}
 			// 检测到的窗口与本 Application 必须同产品：
 			// 同为 powerpnt（Office），或同为 wpp/wps（WPS）。
@@ -598,10 +606,10 @@ namespace PPTServiceUltra
 			if (!windowIsOffice && !windowIsWps)
 			{
 				// 进程名识别不出来时不做校验，直接采用。
-				return hwnd;
+				return own;
 			}
 			bool sameProduct = appIsWps ? windowIsWps : windowIsOffice;
-			return sameProduct ? hwnd : IntPtr.Zero;
+			return sameProduct ? own : IntPtr.Zero;
 		}
 
 		/// <summary>
@@ -611,6 +619,10 @@ namespace PPTServiceUltra
 		/// Office 放映窗口实测标题：PowerPoint 幻灯片放映  -   演示文稿1
 		/// 编辑窗口标题：演示文稿1.pptx - WPS 演示 / Microsoft PowerPoint - 演示文稿1
 		/// —— 编辑窗口不含任何放映特征，天然被排除。
+		///
+		/// 额外要求窗口属于演示程序进程（powerpnt / wpp / wps）：
+		/// 「播放」是常见词，别的软件的窗口标题也可能带（如视频播放器），
+		/// 按进程名再筛一道，避免把无关窗口当成放映窗口。
 		/// </summary>
 		private static IntPtr FindShowWindowByShowTitle()
 		{
@@ -624,10 +636,15 @@ namespace PPTServiceUltra
 						return true;
 					}
 					string title = ReadWindowTitle(handle);
-					if (!string.IsNullOrWhiteSpace(title) && LooksLikeShowWindowTitle(title))
+					if (string.IsNullOrWhiteSpace(title) || !LooksLikeShowWindowTitle(title))
 					{
-						candidate = handle;
+						return true;
 					}
+					if (!IsPresentationProcessWindow(handle))
+					{
+						return true;
+					}
+					candidate = handle;
 				}
 				catch
 				{
@@ -636,6 +653,87 @@ namespace PPTServiceUltra
 				return true;
 			}, IntPtr.Zero);
 			return candidate;
+		}
+
+		/// <summary>
+		/// 第二级查找：标题同时含「放映特征」与本场演示文稿文件名。
+		/// 与 ROT 通道的 FindShowWindowByOwnMatch 同一思路：
+		/// 多个候选窗口时用文件名锁定本场放映的那一个。
+		/// </summary>
+		private static IntPtr FindShowWindowByShowTitleAndFile(string fileName)
+		{
+			if (string.IsNullOrWhiteSpace(fileName))
+			{
+				return IntPtr.Zero;
+			}
+			string fileNameNoExt = Path.GetFileNameWithoutExtension(fileName);
+			IntPtr candidate = IntPtr.Zero;
+			EnumWindows(delegate(IntPtr handle, IntPtr parameter)
+			{
+				try
+				{
+					if (candidate != IntPtr.Zero || !WindowsApi.IsWindowVisible(handle))
+					{
+						return true;
+					}
+					string title = ReadWindowTitle(handle);
+					if (string.IsNullOrWhiteSpace(title) || !LooksLikeShowWindowTitle(title))
+					{
+						return true;
+					}
+					bool hasFile = title.IndexOf(fileName, StringComparison.OrdinalIgnoreCase) >= 0 ||
+						(!string.IsNullOrWhiteSpace(fileNameNoExt) &&
+							title.IndexOf(fileNameNoExt, StringComparison.OrdinalIgnoreCase) >= 0);
+					if (!hasFile)
+					{
+						return true;
+					}
+					candidate = handle;
+				}
+				catch
+				{
+					// 单个窗口枚举失败不影响其它窗口。
+				}
+				return true;
+			}, IntPtr.Zero);
+			return candidate;
+		}
+
+		/// <summary>
+		/// 窗口是否属于演示程序进程（powerpnt / wpp / wps）。
+		///
+		/// 只在**能确证**是外部进程时才排除：进程名读不出来（权限不足等）
+		/// 时一律放行，避免真实放映窗口被误杀。标题判据本身已经很严，
+		/// 这一层只用来挡掉「播放」这种常见词命中的无关软件窗口。
+		/// </summary>
+		private static bool IsPresentationProcessWindow(IntPtr handle)
+		{
+			string processName = ProcessHelper.GetProcessNameByWindow(handle);
+			if (string.IsNullOrWhiteSpace(processName))
+			{
+				// 取不到进程名：不做硬排除。
+				return true;
+			}
+			return ProcessHelper.IsOfficeProcessName(processName) ||
+				ProcessHelper.IsWpsProcessName(processName);
+		}
+
+		/// <summary>当前绑定的演示文稿文件名（不含路径）；取不到时返回空串。</summary>
+		private string CurrentFileName()
+		{
+			try
+			{
+				string full = GetStringProperty(_presentation, "FullName");
+				if (string.IsNullOrWhiteSpace(full))
+				{
+					return string.Empty;
+				}
+				return Path.GetFileName(full);
+			}
+			catch
+			{
+				return string.Empty;
+			}
 		}
 
 		/// <summary>标题是否带「放映窗口」特征。</summary>
