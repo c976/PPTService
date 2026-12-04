@@ -60,6 +60,17 @@ namespace PPTServiceUltra
 		// PPT 进程刚启动 / COM 忙时快速重试；进入放映后由 COM 事件接管。
 		private static readonly int CheckPptRetryInterval = 500;
 
+		// 放映中的兜底探测间隔：事件接管后仍保持低频轮询，
+		// 用于在 ShowEnd 事件丢失时把「IsShowing 卡在 true」的残留状态纠正回来。
+		private static readonly int ClearEmptyCheckInterval = 2500;
+
+		// 「IsShowing 卡在 true」的自愈宽限期（秒）：
+		// 进入放映后的这段时间内不判定为卡死，避免 COM 尚未建立放映窗口时误复位。
+		private const double StuckShowingGraceSeconds = 6.0;
+
+		// 最近一次进入放映的时刻（用于自愈宽限期判定）。
+		private DateTime _showingSince = DateTime.MinValue;
+
 		private readonly DispatcherTimer _checkPowerPointTimer = new DispatcherTimer();
 
 		private readonly DispatcherTimer _clearEmptyPowerPointTimer = new DispatcherTimer();
@@ -243,9 +254,45 @@ namespace PPTServiceUltra
 				DebugSetPage(index);
 				return;
 			}
-			new ComAwareEventInfo(typeof(EApplication_Event), "SlideShowNextSlide").RemoveEventHandler(_app, new EApplication_SlideShowNextSlideEventHandler(OnSlideShowNextSlide));
-			_slideShowWindow.View.GotoSlide(index, MsoTriState.msoFalse);
-			new ComAwareEventInfo(typeof(EApplication_Event), "SlideShowNextSlide").AddEventHandler(_app, new EApplication_SlideShowNextSlideEventHandler(OnSlideShowNextSlide));
+			// 跳页时临时摘掉 NextSlide 事件，避免 COM 回调与跳页并发。
+			//
+			// 关键：AddEventHandler 必须放在 finally 里。旧写法是
+			// 「Remove → GotoSlide → Add」，一旦 GotoSlide 抛异常（PPT 忙、
+			// 放映窗口已销毁等），Add 永远不执行 → SlideShowNextSlide 订阅
+			// 永久丢失；更严重的是同时丢掉的还有 SlideShowEnd 的订阅，
+			// 于是下一场放映的 ShowEnd 不来 → IsShowing 卡在 true →
+			// 之后每一场放映的 ShowBegin 都被「if (IsShowing) return;」
+			// 静默挡掉，工具栏永久消失且 log 里没有任何 COM 异常，
+			// 只能重启进程才恢复。
+			bool removed = false;
+			try
+			{
+				new ComAwareEventInfo(typeof(EApplication_Event), "SlideShowNextSlide").RemoveEventHandler(_app, new EApplication_SlideShowNextSlideEventHandler(OnSlideShowNextSlide));
+				removed = true;
+			}
+			catch (Exception ex)
+			{
+				// 摘不掉就照常跳页，不能因为退订失败而放弃跳页。
+				Log.WriteDebug("GotoSlide remove event failed: " + ex.Message);
+			}
+			try
+			{
+				_slideShowWindow.View.GotoSlide(index, MsoTriState.msoFalse);
+			}
+			finally
+			{
+				if (removed)
+				{
+					try
+					{
+						new ComAwareEventInfo(typeof(EApplication_Event), "SlideShowNextSlide").AddEventHandler(_app, new EApplication_SlideShowNextSlideEventHandler(OnSlideShowNextSlide));
+					}
+					catch (Exception ex)
+					{
+						Log.WriteError("GotoSlide re-add SlideShowNextSlide event failed: " + ex.Message);
+					}
+				}
+			}
 			_slideShowWindow.Activate();
 		}
 
@@ -415,6 +462,7 @@ namespace PPTServiceUltra
 				_stopwatch.Start();
 				IsShowing = true;
 				ConfigHelper.Instance.IsShowing = true;
+				_showingSince = DateTime.Now;
 				ConfigHelper.Instance.IsPptShowTypeSpeaker = true;
 				ConfigHelper.Instance.IsInitApplicationSuccessful = true;
 				// 关闭上报，避免无网络环境下尝试联网。
@@ -472,8 +520,27 @@ namespace PPTServiceUltra
 				InitializeControl();
 				if (IsShowing)
 				{
-					_checkPowerPointTimer.Stop();
+					// 放映中：事件已接管，但**不能**把检测定时器彻底停掉。
+					//
+					// 旧逻辑在这里 Stop()，此后唯一的探测来源就是 COM 事件。
+					// 一旦某场放映的 ShowEnd 没送达（编辑窗口改页码、放映窗口被
+					// 异常销毁、事件订阅在中途异常时丢失），IsShowing 就永久卡在
+					// true：下一场放映的 ShowBegin 会被「if (IsShowing) return;」
+					// 静默挡掉，看门狗也因为 IsShowing 为 true 而从不降级 ——
+					// 表现为「此后所有放映都不出工具栏，只能重启进程」。
+					//
+					// 这里改成低频（2.5s）继续探测：放映中本来就是低频场景，
+					// COM 开销可忽略，但保住了唯一的自救入口。
+					_checkPowerPointTimer.Interval = TimeSpan.FromMilliseconds(ClearEmptyCheckInterval);
+					if (!_checkPowerPointTimer.IsEnabled)
+					{
+						_checkPowerPointTimer.Start();
+					}
 					_clearEmptyPowerPointTimer.Start();
+					// 兜底自愈：放映中也要检查「IsShowing 是否卡住」。
+					// 这一步是「此后所有放映都不出工具栏、只能重启进程」的最后一道防线：
+					// 用 COM 真实的放映窗口数量来判定，而不是相信本地的 IsShowing 标志。
+					SelfHealStuckShowingState();
 				}
 				else
 				{
@@ -524,6 +591,18 @@ namespace PPTServiceUltra
 		{
 			try
 			{
+				// 兜底自愈：IsShowing 卡在 true 时用 COM 的真实放映状态纠正。
+				//
+				// 故障链（Office + 非自实现批注实测）：放映几分钟后结束放映，
+				// 之后每一场放映工具栏都不出现，且 log 里没有任何 COM 异常。
+				// 原因是 AppSlideShowBegin 的第一道判断「if (IsShowing) return;」
+				// 会把之后每场放映的 ShowBegin 事件静默挡掉；调度层看门狗也因为
+				// IsShowing 为 true 而从不降级到别的通道 —— 只能重启进程才恢复。
+				//
+				// 这里用 COM 查「当前是否真的还有放映窗口」：
+				//   没有放映窗口但 IsShowing 仍为 true → 状态卡死，强制复位。
+				// 复位后下一轮 ShowBegin 就能正常进入，工具栏重新出现。
+				SelfHealStuckShowingState();
 				if (!ProcessHelper.HasPowerPointProcess())
 				{
 					CleanAndListen();
@@ -555,6 +634,155 @@ namespace PPTServiceUltra
 			}
 		}
 
+		/// <summary>
+		/// 判断两个放映窗口是不是同一场放映。
+		///
+		/// 优先比 HWND（同一场的放映窗口 HWND 相同）；拿不到 HWND 时退而比
+		/// COM 身份（IUnknown 指针）。两者都拿不到就认为不是同一场——
+		/// 宁可多处理一次（AppSlideShowBegin 内有 IsShowing 保护不会重复建工具栏），
+		/// 也不能因为误判成同一场而把新一场的 ShowBegin 挡掉。
+		/// </summary>
+		private static bool AreSameShowWindow(SlideShowWindow left, SlideShowWindow right)
+		{
+			if (left == null || right == null)
+			{
+				return false;
+			}
+			try
+			{
+				if (ReferenceEquals(left, right))
+				{
+					return true;
+				}
+				int leftHwnd = left.HWND;
+				int rightHwnd = right.HWND;
+				if (leftHwnd != 0 && rightHwnd != 0)
+				{
+					return leftHwnd == rightHwnd;
+				}
+			}
+			catch (Exception)
+			{
+				// HWND 取不到（窗口已销毁）→ 落到 COM 身份比较。
+			}
+			return AreSameComObject(left, right);
+		}
+
+		/// <summary>比较两个 COM 对象是否同一个（按 IUnknown 身份）。</summary>
+		private static bool AreSameComObject(object left, object right)
+		{
+			if (ReferenceEquals(left, right))
+			{
+				return true;
+			}
+			if (left == null || right == null)
+			{
+				return false;
+			}
+			IntPtr leftUnknown = IntPtr.Zero;
+			IntPtr rightUnknown = IntPtr.Zero;
+			try
+			{
+				leftUnknown = Marshal.GetIUnknownForObject(left);
+				rightUnknown = Marshal.GetIUnknownForObject(right);
+				return leftUnknown != IntPtr.Zero && leftUnknown == rightUnknown;
+			}
+			catch (Exception)
+			{
+				return false;
+			}
+			finally
+			{
+				if (leftUnknown != IntPtr.Zero)
+				{
+					Marshal.Release(leftUnknown);
+				}
+				if (rightUnknown != IntPtr.Zero)
+				{
+					Marshal.Release(rightUnknown);
+				}
+			}
+		}
+
+		/// <summary>
+		/// 放映窗口是否还活着（可访问、有放映状态）。
+		///
+		/// 用来判定「IsShowing 卡在 true」是否属于状态残留：
+		/// 窗口为 null、或访问其属性时 COM 报「对象已存在/已分离」，
+		/// 都说明这一场放映实际已经结束，标记必须复位。
+		/// </summary>
+		private static bool IsSlideShowWindowAlive(SlideShowWindow wn)
+		{
+			if (wn == null)
+			{
+				return false;
+			}
+			try
+			{
+				// 读一个最便宜的状态属性：能读出来说明窗口对象还有效。
+				// SlideShowWindow 没有 Active 属性（那是 Presentation 的），
+				// 用 View 判断——放映结束后这个访问会抛「对象已销毁」。
+				SlideShowView view = wn.View;
+				if (view == null)
+				{
+					return false;
+				}
+				return true;
+			}
+			catch (Exception)
+			{
+				// COM 抛「对象不存在」等 → 窗口已销毁。
+				return false;
+			}
+		}
+
+		/// <summary>
+		/// 自愈：IsShowing 卡在 true 但 COM 里已经没有放映窗口时，强制复位放映态。
+		///
+		/// 触发后必须把 IsShowing / ConfigHelper 都清掉，并补发 ShowEnd 让 UI 收起工具栏；
+		/// 否则 AppSlideShowBegin 会一直以「IsShowing 为 true」为由静默 return，
+		/// 之后每一场放映都收不到 ShowBegin，工具栏永久消失且无任何日志。
+		/// </summary>
+		private void SelfHealStuckShowingState()
+		{
+			if (!IsShowing || _app == null)
+			{
+				return;
+			}
+			// 宽限期：刚进入放映时 COM 可能还没建立放映窗口对象，
+			// 这时不能误判成「放映已结束」把状态复位掉。
+			if (_showingSince != DateTime.MinValue &&
+				(DateTime.Now - _showingSince).TotalSeconds < StuckShowingGraceSeconds)
+			{
+				return;
+			}
+			int windowCount = 0;
+			try
+			{
+				SlideShowWindows windows = _app.SlideShowWindows;
+				windowCount = windows == null ? 0 : windows.Count;
+			}
+			catch (COMException)
+			{
+				// COM 已失效：交给外层的 catch 处理断开绑定，不在此处复位。
+				return;
+			}
+			if (windowCount > 0)
+			{
+				// 确实还在放映，状态正确，不动。
+				return;
+			}
+			Log.WriteError("ShowState self-heal: IsShowing stuck true but no slide show window, resetting.");
+			IsShowing = false;
+			ConfigHelper.Instance.IsShowing = false;
+			_isShowTypeSpeaker = false;
+			_showingSince = DateTime.MinValue;
+			_slideShowWindow = null;
+			Presentation = null;
+			// 补发 ShowEnd，让 UI 把工具栏收起来；否则会留下一条「正在放映」的残留状态。
+			OnShowEnd();
+		}
+
 		private void SetTimerEnable(bool isPowerPointProcessStart)
 		{
 			if (isPowerPointProcessStart)
@@ -575,7 +803,7 @@ namespace PPTServiceUltra
 
 		private void InitializeControl()
 		{
-			if (_app == null || IsShowing)
+			if (_app == null)
 			{
 				return;
 			}
@@ -588,6 +816,14 @@ namespace PPTServiceUltra
 			// 旧逻辑首轮对演讲者放映直接 return，只能等用户再开一场；
 			// AppSlideShowBegin 内部已按放映类型判断，非演讲者放映不会触发 ShowBegin，
 			// 因此这里一律按当前放映窗口补一次初始化。
+			//
+			// 关键：不要用 IsShowing 标志做前置判断。COM 事件一旦漏掉
+			// （ShowEnd 没来 / 订阅被异常吞掉），IsShowing 会永久卡在 true，
+			// 而这里正是唯一能靠 COM 真实状态自愈的入口 —— 用标志做判断
+			// 会把这条唯一的自救路径也一起锁死，表现为「此后所有放映都不出现
+			// 工具栏，只能重启进程」。
+			// AppSlideShowBegin 内部已有「IsShowing 为 true 则早退」的保护，
+			// 重复补检测不会重复触发 ShowBegin。
 			AppSlideShowBegin(slideShowWindows[1]);
 		}
 
@@ -595,10 +831,16 @@ namespace PPTServiceUltra
 		{
 			if (_app != null)
 			{
-				new ComAwareEventInfo(typeof(EApplication_Event), "SlideShowBegin").RemoveEventHandler(_app, new EApplication_SlideShowBeginEventHandler(AppSlideShowBegin));
-				new ComAwareEventInfo(typeof(EApplication_Event), "SlideShowEnd").RemoveEventHandler(_app, new EApplication_SlideShowEndEventHandler(OnAppSlideShowEnd));
-				new ComAwareEventInfo(typeof(EApplication_Event), "SlideShowNextSlide").RemoveEventHandler(_app, new EApplication_SlideShowNextSlideEventHandler(OnSlideShowNextSlide));
-				new ComAwareEventInfo(typeof(EApplication_Event), "PresentationCloseFinal").RemoveEventHandler(_app, new EApplication_PresentationCloseFinalEventHandler(AppOnPresentationCloseFinal));
+				// 退订旧对象：逐个独立吞异常。
+				//
+				// 旧写法是四次 RemoveEventHandler 连着排，任一抛异常（比如旧对象已经
+				// 变成僵尸，抛 0x80048010「对象不存在」）后面三次就不执行了，
+				// 而真正要紧的是下面重新 AddEventHandler —— 那时旧订阅还在、
+				// 新订阅没挂，事件状态就乱了。这里保证退订失败不影响后续流程。
+				UnhookOne(_app, "SlideShowBegin", new EApplication_SlideShowBeginEventHandler(AppSlideShowBegin));
+				UnhookOne(_app, "SlideShowEnd", new EApplication_SlideShowEndEventHandler(OnAppSlideShowEnd));
+				UnhookOne(_app, "SlideShowNextSlide", new EApplication_SlideShowNextSlideEventHandler(OnSlideShowNextSlide));
+				UnhookOne(_app, "PresentationCloseFinal", new EApplication_PresentationCloseFinalEventHandler(AppOnPresentationCloseFinal));
 			}
 			// 先挂到局部变量：任何一个 AddEventHandler 被 PPT 忙拒绝时，
 			// 字段 _app 必须保持 null，下一轮探测才能重新挂全部事件。
@@ -608,6 +850,9 @@ namespace PPTServiceUltra
 				(Microsoft.Office.Interop.PowerPoint.Application)Marshal.GetActiveObject("PowerPoint.Application");
 			_boundAppPath = app.Path ?? string.Empty;
 			PptVersionManager.UpdatePptApplicationInfo(app.Path, app.Version);
+			// 四个事件必须全部订阅成功才算绑定完成：缺任何一个都会让
+			// 「放映结束」「放映开始」这类事件收不到，状态就此卡死。
+			// 任何一个失败都抛出去，让外层把 _app 保持为 null、下一轮重来。
 			new ComAwareEventInfo(typeof(EApplication_Event), "SlideShowBegin").AddEventHandler(app, new EApplication_SlideShowBeginEventHandler(AppSlideShowBegin));
 			new ComAwareEventInfo(typeof(EApplication_Event), "SlideShowEnd").AddEventHandler(app, new EApplication_SlideShowEndEventHandler(OnAppSlideShowEnd));
 			new ComAwareEventInfo(typeof(EApplication_Event), "SlideShowNextSlide").AddEventHandler(app, new EApplication_SlideShowNextSlideEventHandler(OnSlideShowNextSlide));
@@ -664,8 +909,18 @@ namespace PPTServiceUltra
 				UnhookOne(doomed, "SlideShowEnd", new EApplication_SlideShowEndEventHandler(OnAppSlideShowEnd));
 				UnhookOne(doomed, "SlideShowNextSlide", new EApplication_SlideShowNextSlideEventHandler(OnSlideShowNextSlide));
 				UnhookOne(doomed, "PresentationCloseFinal", new EApplication_PresentationCloseFinalEventHandler(AppOnPresentationCloseFinal));
-				try { Marshal.ReleaseComObject(doomed); } catch { }
-				try { Marshal.ReleaseComObject(doomed); } catch { }
+				// 注意：这里**不能** Marshal.ReleaseComObject(doomed)。
+				//
+				// CLR 会按 COM 身份缓存 RCW：Marshal.GetActiveObject("PowerPoint.Application")
+				// 对同一个 Application 返回的是同一个缓存 RCW。把它 Release 掉之后，
+				// 下一次 GetActiveObject 会取回**已被分离的同一个实例**，访问任何属性都抛
+				// 「COM 对象已分离」（0x80010108）→ CreatePowerPointApplication 失败 →
+				// 事件订阅不上 → 之后每一场放映都收不到 ShowBegin，
+				// 工具栏永久消失且 log 里可能没有 COM 异常（异常类型不匹配被静默吞掉）。
+				// 表现就是「只有重启进程才正常」。
+				//
+				// 退订已经断了事件引用，剩下的 RCW 交给 GC 回收即可。
+				// 参考：COM增强通道同样改为不释放（见 c341b14）。
 			}
 			catch (Exception ex)
 			{
@@ -700,14 +955,32 @@ namespace PPTServiceUltra
 			// 自愈：若标记显示仍在放映、但当前已无放映窗口（上一场 ShowEnd 事件丢失，
 			// 或初始化异常导致标记卡住），必须清掉，否则此后每场放映都会在这里静默 return，
 			// 工具栏永久不出现且无任何日志。
-			if (IsShowing && wn == null)
+			//
+			// 判据放宽到「IsShowing 为 true 但这个放映窗口已经失效」——
+			// 只判 wn == null 覆盖不到「wn 非 null 但窗口已销毁」的情况，
+			// 而后者正是 Office 放映几分钟后结束放映时出现的形态。
+			if (IsShowing && !IsSlideShowWindowAlive(wn))
 			{
 				Log.WriteError("ShowBegin self-heal: IsShowing stuck true without live window, resetting.");
 				IsShowing = false;
 				ConfigHelper.Instance.IsShowing = false;
 				_isShowTypeSpeaker = false;
 			}
-			if (IsShowing || _isHandlingShowBegin)
+			// 早退条件收紧为「IsShowing 为 true 且仍是同一场放映」。
+			//
+			// 旧写法是「IsShowing 为 true 就 return」，一旦某场放映的 ShowEnd
+			// 没送达（事件漏发 / 窗口被异常销毁 / 编辑窗口改页码导致旧放映
+			// 静默结束），IsShowing 就永久卡在 true，之后每一场新放映的
+			// ShowBegin 都会被这里静默挡掉 —— 工具栏再不出现，且全程无任何
+			// COM 异常日志，只能重启进程才恢复。
+			//
+			// 现在只在「还是同一场放映」时早退（防 COM 事件与启动轮询重复触发）；
+			// 换了放映窗口说明是新的一场，必须复位状态后继续处理。
+			if (IsShowing && AreSameShowWindow(wn, _slideShowWindow))
+			{
+				return;
+			}
+			if (_isHandlingShowBegin)
 			{
 				return;
 			}
@@ -731,9 +1004,11 @@ namespace PPTServiceUltra
 					ShowRangeType = Presentation.SlideShowSettings.RangeType;
 					SlidesCount = Presentation.Slides.Count;
 					PptFilePath = Presentation.FullName;
-					Slides = Presentation.Slides.Cast<Slide>().ToList();
-					PptAnalyzer.InitPptAnalyzer(PptFilePath);
-					IsShowing = true;
+				Slides = Presentation.Slides.Cast<Slide>().ToList();
+				PptAnalyzer.InitPptAnalyzer(PptFilePath);
+				IsShowing = true;
+				// 记录进入放映的时刻，供「IsShowing 卡住」自愈的宽限期判定使用。
+				_showingSince = DateTime.Now;
 					// 放映终于初始化成功：清零瞬时错误重试计数、停掉重试定时器。
 					ResetShowBeginRetry();
 					OnShowBegin();
@@ -836,6 +1111,7 @@ namespace PPTServiceUltra
 				bool wasShowing = IsShowing;
 				IsShowing = false;
 				ConfigHelper.Instance.IsShowing = false;
+				_showingSince = DateTime.MinValue;
 				if (_isShowTypeSpeaker)
 				{
 					PptAnalyzer.StopAnalyzeAllAsyn();

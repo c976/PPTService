@@ -97,7 +97,12 @@ namespace PPTServiceUltra
 				switch (CurrentAnalyzeRate)
 				{
 				case AnalyzeRate.Highest:
-					_waitTime = 0;
+					// 不能是 0：WPS 的 Slide.Export 是在 WPS 进程内**同步渲染**的，
+					// 会和放映渲染抢 WPS 主线程。完全不等待时导出线程会连续不断地
+					// 让 WPS 渲染每一页，表现为「WPS 放映时打开页数多的 PPT 就卡住」，
+					// 而同样的操作在 Office 下不卡（Office 的导出走独立渲染路径）。
+					// 给一个最小间隔，让 WPS 的放映渲染有机会插进来。
+					_waitTime = 30;
 					break;
 				case AnalyzeRate.Middle:
 					_waitTime = 333;
