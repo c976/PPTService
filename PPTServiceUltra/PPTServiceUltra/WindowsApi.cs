@@ -210,6 +210,26 @@ namespace PPTServiceUltra
 		public static extern IntPtr GetForegroundWindow();
 
 		/// <summary>
+		/// GetSystemMetrics 的指标编号。放大镜用它取虚拟屏幕的**物理像素**矩形。
+		/// </summary>
+		public enum ScreenMetrics
+		{
+			SmCXScreen = 0,
+			SmCYScreen = 1,
+			SmXVirtualScreen = 76,
+			SmYVirtualScreen = 77,
+			SmCXVirtualScreen = 78,
+			SmCYVirtualScreen = 79
+		}
+
+		/// <summary>
+		/// 取系统指标。DPI 感知的进程里返回的是**物理像素**（不受 DPI 虚拟化影响），
+		/// 可用于 BitBlt 这类需要真实像素坐标的场合。
+		/// </summary>
+		[DllImport("user32.dll")]
+		public static extern int GetSystemMetrics(ScreenMetrics nIndex);
+
+		/// <summary>
 		/// 返回指定窗口链上最后一个活动的弹出窗口；该窗口没有弹出窗口时返回它自身。
 		/// 用来判断演示程序是否弹了模态对话框（如 WPS 结束放映时问「是否保留笔迹」）。
 		/// </summary>

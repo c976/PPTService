@@ -208,6 +208,8 @@ namespace PPTServiceUltra
 
 		private void PollOnceCore()
 		{
+			// 先取放映窗口：派生类的实现里含 COM 调用
+			// （WinEvent 还要顺带刷新页码/页数）。
 			IntPtr hwnd = FindShowWindow();
 			if (hwnd == IntPtr.Zero)
 			{
@@ -227,6 +229,7 @@ namespace PPTServiceUltra
 			ProcessHelper.SetCurrentShowWindow(hwnd);
 			if (_isShowing)
 			{
+				// 已在放映中：FindShowWindow 已经刷过页码，不必再走下面的初始化。
 				return;
 			}
 			_currentPage = 1;
@@ -321,7 +324,10 @@ namespace PPTServiceUltra
 			_hwnd = hwnd;
 		}
 
-		public bool ExportThumbnail(int slideIndex, string filePath, int width, int height)
+		/// <summary>
+		/// 缩略图导出。基类不支持（返回 false），由派生类用后期绑定实现。
+		/// </summary>
+		public virtual bool ExportThumbnail(int slideIndex, string filePath, int width, int height)
 		{
 			return false;
 		}

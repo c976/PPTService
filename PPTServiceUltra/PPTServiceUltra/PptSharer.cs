@@ -34,21 +34,30 @@ namespace PPTServiceUltra
 				Type serviceType = Type.GetType(QrServiceTypeName, false);
 				if (serviceType == null)
 				{
+					Log.WriteError("QrShareService type not found: " + QrServiceTypeName);
 					return false;
 				}
 				MethodInfo publish = serviceType.GetMethod("Publish", BindingFlags.Public | BindingFlags.Static);
 				if (publish == null)
 				{
+					Log.WriteError("QrShareService.Publish method not found");
 					return false;
 				}
 				object[] args = { imageFiles, title, scale, cancellationToken, progressChanged, url };
 				bool result = (bool)publish.Invoke(null, args);
 				url = args[5] as string ?? string.Empty;
+				if (!result)
+				{
+					// 上传阶段失败（网络/服务端）。写日志以便区分「网络问题」与其它原因。
+					Log.WriteError("QrShareService.Publish returned false, url=" + url);
+				}
 				return result;
 			}
-			catch (Exception)
+			catch (Exception ex)
 			{
 				// 插件版本不匹配 / 加载失败都退化为「二维码不可用」，绝不影响放映。
+				// 但必须写日志：否则与「网络失败」完全无法区分。
+				Log.WriteError("QrShareService.Publish exception: " + ex);
 				return false;
 			}
 		}
@@ -160,9 +169,13 @@ namespace PPTServiceUltra
 				}
 				AfterShareSuccessfullyDo(pptFilePath, url);
 			}
-			catch (Exception)
+			catch (Exception ex)
 			{
-				AfterShareFailedDo();
+				// 这里兜住的是「上传成功之后的本地处理」失败（下载二维码 PNG 等）。
+				// 进度条已经走到尽头 = 上传已成功，提示「网络开小差」会把人引向查网络，
+				// 所以这里必须带上真实异常，并换一句准确的文案。
+				Log.WriteError("Share failed after upload: " + ex);
+				AfterShareFailedDo("二维码创建失败，请重试");
 			}
 		}
 
@@ -171,7 +184,42 @@ namespace PPTServiceUltra
 			string qrFilePath = Path.Combine(AppPath.TemPath(), Guid.NewGuid().ToString() + ".png");
 			if (!string.IsNullOrEmpty(url))
 			{
-				new WebClient().DownloadFile(url, qrFilePath);
+				// 下载二维码 PNG：失败要单独报，不能让它冒到外层 catch-all
+				// 变成「网络开小差」（此时上传其实已经成功了）。
+				try
+				{
+					using (WebClient client = new WebClient())
+					{
+						client.DownloadFile(url, qrFilePath);
+					}
+				}
+				catch (Exception ex)
+				{
+					Log.WriteError("Download qr png failed: " + ex);
+					AfterShareFailedDo("二维码图片下载失败，请重试");
+					return;
+				}
+				// 下载下来但内容不是图片（服务器返回了错误页）也算失败。
+				try
+				{
+					byte[] head = new byte[8];
+					using (FileStream stream = File.OpenRead(qrFilePath))
+					{
+						if (stream.Read(head, 0, head.Length) < 8 ||
+							head[0] != 0x89 || head[1] != 0x50 || head[2] != 0x4E || head[3] != 0x47)
+						{
+							Log.WriteError("Downloaded qr file is not a png: " + qrFilePath);
+							AfterShareFailedDo("二维码图片下载失败，请重试");
+							return;
+						}
+					}
+				}
+				catch (Exception ex)
+				{
+					Log.WriteError("Verify qr png failed: " + ex);
+					AfterShareFailedDo("二维码图片下载失败，请重试");
+					return;
+				}
 			}
 			LoadingScreen<LoadingView>.Current.UsingLoadingThread((LoadingView loadingView) =>
 			{

@@ -1,4 +1,6 @@
-﻿using System;
+﻿using System.Text;
+using System.IO;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
@@ -568,6 +570,17 @@ namespace PPTServiceUltra
 		/// </summary>
 		private static IntPtr ResolveShowWindowByDetection(bool appIsWps)
 		{
+			// 优先用本通道自带的「放映特征标题」查找。
+			//
+			// 公共的 ProcessHelper.FindSlideShowWindow() 的「全屏」判据
+			//（接近全屏 + 有 Owner）会把**最大化的 WPS 编辑窗口**误判成放映窗口，
+			// 于是工具栏绑到编辑窗口上、层级错乱。ROT 通道早就为此改用自建查找。
+			// 这里同样自建一套，不动公共代码。
+			IntPtr own = FindShowWindowByShowTitle();
+			if (own != IntPtr.Zero)
+			{
+				return own;
+			}
 			IntPtr hwnd = ProcessHelper.FindSlideShowWindow();
 			if (hwnd == IntPtr.Zero)
 			{
@@ -589,6 +602,70 @@ namespace PPTServiceUltra
 			}
 			bool sameProduct = appIsWps ? windowIsWps : windowIsOffice;
 			return sameProduct ? hwnd : IntPtr.Zero;
+		}
+
+		/// <summary>
+		/// 按「放映特征标题」查找放映窗口（本通道自建，不依赖公共检测）。
+		///
+		/// WPS 放映窗口实测标题：WPS Presentation Slide Show - [演示文稿1.pptx]
+		/// Office 放映窗口实测标题：PowerPoint 幻灯片放映  -   演示文稿1
+		/// 编辑窗口标题：演示文稿1.pptx - WPS 演示 / Microsoft PowerPoint - 演示文稿1
+		/// —— 编辑窗口不含任何放映特征，天然被排除。
+		/// </summary>
+		private static IntPtr FindShowWindowByShowTitle()
+		{
+			IntPtr candidate = IntPtr.Zero;
+			EnumWindows(delegate(IntPtr handle, IntPtr parameter)
+			{
+				try
+				{
+					if (candidate != IntPtr.Zero || !WindowsApi.IsWindowVisible(handle))
+					{
+						return true;
+					}
+					string title = ReadWindowTitle(handle);
+					if (!string.IsNullOrWhiteSpace(title) && LooksLikeShowWindowTitle(title))
+					{
+						candidate = handle;
+					}
+				}
+				catch
+				{
+					// 单个窗口枚举失败不影响其它窗口。
+				}
+				return true;
+			}, IntPtr.Zero);
+			return candidate;
+		}
+
+		/// <summary>标题是否带「放映窗口」特征。</summary>
+		private static bool LooksLikeShowWindowTitle(string title)
+		{
+			if (string.IsNullOrWhiteSpace(title))
+			{
+				return false;
+			}
+			string text = title.Trim();
+			if (text.StartsWith("WPS Presentation Slide Show", StringComparison.OrdinalIgnoreCase) ||
+				text.StartsWith("PowerPoint Slide Show", StringComparison.OrdinalIgnoreCase) ||
+				text.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0)
+			{
+				return true;
+			}
+			return text.IndexOf("放映", StringComparison.Ordinal) >= 0 ||
+				text.IndexOf("播放", StringComparison.Ordinal) >= 0;
+		}
+
+		private static string ReadWindowTitle(IntPtr handle)
+		{
+			int length = GetWindowTextLength(handle);
+			if (length <= 0)
+			{
+				return string.Empty;
+			}
+			StringBuilder text = new StringBuilder(length + 1);
+			GetWindowText(handle, text, text.Capacity);
+			return text.ToString();
 		}
 
 		/// <summary>
@@ -697,9 +774,53 @@ namespace PPTServiceUltra
 			_hwnd = hwnd;
 		}
 
+		/// <summary>
+		/// 缩略图导出：走 Presentation.Slides 集合的**后期绑定** Export。
+		///
+		/// 不能用强类型 Slide（早期绑定强转在 WPS 下会失败，集合为空）。
+		/// 后期绑定 InvokeMember("Export") 在 Office 与 WPS 下都可用，
+		/// 与 ROT 通道的实现一致。
+		/// </summary>
 		public bool ExportThumbnail(int slideIndex, string filePath, int width, int height)
 		{
-			return false;
+			if (_presentation == null)
+			{
+				return false;
+			}
+			object slidesObject = null;
+			object slide = null;
+			try
+			{
+				slidesObject = GetProperty(_presentation, "Slides");
+				if (slidesObject == null)
+				{
+					return false;
+				}
+				slide = GetIndexedProperty(slidesObject, "Item", slideIndex);
+				if (slide == null)
+				{
+					// WPS 的集合接受具名 "Item"，但 Office 的 Slides 后期绑定有时
+					// 只认默认成员（匿名索引器）。再试一次默认成员取页。
+					slide = GetIndexedProperty(slidesObject, "", slideIndex);
+				}
+				if (slide == null)
+				{
+					return false;
+				}
+				slide.GetType().InvokeMember("Export", BindingFlags.InvokeMethod, null, slide,
+					new object[] { filePath, "jpg", width, height });
+				return File.Exists(filePath);
+			}
+			catch (Exception ex)
+			{
+				Log.WriteDebug("ComPlus export thumbnail failed at " + slideIndex + ": " + ex.Message);
+				return false;
+			}
+			finally
+			{
+				SafeRelease(slide);
+				SafeRelease(slidesObject);
+			}
 		}
 
 		private void ReleaseBinding()
@@ -830,5 +951,19 @@ namespace PPTServiceUltra
 				// 释放失败不影响下一次绑定。
 			}
 		}
+
+		private delegate bool WindowEnumerator(IntPtr handle, IntPtr parameter);
+
+		[DllImport("user32.dll")]
+		private static extern bool EnumWindows(WindowEnumerator callback, IntPtr parameter);
+
+		[DllImport("user32.dll")]
+		private static extern bool IsWindowVisible(IntPtr handle);
+
+		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+		private static extern int GetWindowText(IntPtr handle, StringBuilder text, int maxCount);
+
+		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+		private static extern int GetWindowTextLength(IntPtr handle);
 	}
 }

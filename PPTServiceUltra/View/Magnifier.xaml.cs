@@ -72,9 +72,13 @@ namespace PPTServiceUltra
 		/// <summary>把取景框居中到放映屏，并按其真实尺寸重算关灯/关闭按钮条位置。</summary>
 		private void CenterRootGridAndButton()
 		{
-			Rectangle screenBounds = GetPresentationScreenBounds();
-			Canvas.SetLeft(RootGrid, (screenBounds.Width - RootGrid.ActualWidth) / 2.0);
-			Canvas.SetTop(RootGrid, (screenBounds.Height - RootGrid.ActualHeight) / 2.0);
+			// 用窗口自身的 DIP 尺寸居中（Canvas 坐标是 DIP）。
+			// 不能用 GetPresentationScreenBounds()：它返回的是**物理像素**，
+			// 125% 缩放下会把取景框推到偏右下的位置。
+			double windowWidth = ActualWidth > 0.0 ? ActualWidth : Width;
+			double windowHeight = ActualHeight > 0.0 ? ActualHeight : Height;
+			Canvas.SetLeft(RootGrid, (windowWidth - RootGrid.ActualWidth) / 2.0);
+			Canvas.SetTop(RootGrid, (windowHeight - RootGrid.ActualHeight) / 2.0);
 			UpdateMagnifierImageViewBox();
 			AdjustButtonPosition(Canvas.GetLeft(RootGrid), Canvas.GetTop(RootGrid));
 		}
@@ -90,24 +94,38 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
-		/// 取 PPT 放映窗口所在显示器的物理矩形。用户实测：同一台机器 Win10 4K 100% 无黑边、
-		/// Win11 有黑边，且问题只在多屏虚拟桌面/多显示器 DPI 不一致时出现。
+		/// 取 PPT 放映窗口所在显示器的物理矩形（物理像素）。
+		///
+		/// 用户实测：同一台机器 Win10 4K 100% 无黑边、Win11 有黑边，且问题只在
+		/// 多屏虚拟桌面/多显示器 DPI 不一致时出现。
 		/// 放映本来就是整屏，直接按放映窗口所在这一块屏幕截图并铺屏，
 		/// 而不是用 SystemInformation.VirtualScreen 把所有显示器的虚拟桌面拼起来。
+		///
+		/// 坐标系说明（125% 缩放下会踩的坑）：
+		///   - ScreenHelper 用的 SystemInformation.VirtualScreen / Screen.Bounds 在
+		///     DPI 虚拟化下会报虚胖值（4K 100% 时报 4800×2700 = 3840×1.25），
+		///     用它做 BitBlt 会抓到真实屏幕之外 → 全黑 → 位图右下黑边。
+		///   - 而 WPF 的 SystemParameters.VirtualScreen* 是 DIP 值（125% 下 1920 物理
+		///     报 1536 DIP）。把它直接当物理像素传给 BitBlt，只会截到屏幕左上角一部分；
+		///     同时又把它当窗口尺寸（DIP），窗口就变成 1920×1350 物理像素 → 超出屏幕。
+		///
+		/// 所以这里统一用 Win32 的 GetSystemMetrics 取**物理像素**
+		/// （进程 DPI 感知时该值就是真实像素，实测 1920×1080 @125% 仍报 1920），
+		/// 窗口尺寸则由 SetWindowRect 按 TransformToDevice 换算回 DIP。
 		/// </summary>
 		private Rectangle GetPresentationScreenBounds()
 		{
-			// 用户设备：Windows 设置 3840×2160 @100%，4800×2700 根本设不了。
-			// 但 SystemInformation.VirtualScreen / Screen.Bounds 在这台机器的 DPI 虚拟化下
-			// 报 4800×2700（= 3840 × 1.25 的虚胖值）。用它做 Snapshot.Take 会 BitBlt 到
-			// 真实屏幕之外，抓回全黑 → 位图右下 20% 黑边，这正是黑边的真正根因。
-			// SystemParameters.VirtualScreen* 实测为 3840×2160，与用户在设置里看到的一致，
-			// 截图和窗口都用它，就不会抓到屏幕外。
-			return new Rectangle(
-				(int)SystemParameters.VirtualScreenLeft,
-				(int)SystemParameters.VirtualScreenTop,
-				(int)SystemParameters.VirtualScreenWidth,
-				(int)SystemParameters.VirtualScreenHeight);
+			int x = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmXVirtualScreen);
+			int y = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmYVirtualScreen);
+			int width = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmCXVirtualScreen);
+			int height = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmCYVirtualScreen);
+			if (width <= 0 || height <= 0)
+			{
+				// 兜底：用主屏尺寸（也是物理像素）。
+				System.Drawing.Size size = System.Windows.Forms.SystemInformation.PrimaryMonitorSize;
+				return new Rectangle(0, 0, size.Width, size.Height);
+			}
+			return new Rectangle(x, y, width, height);
 		}
 
 		private void InitializeMagnifierWindow()
@@ -140,6 +158,33 @@ namespace PPTServiceUltra
 			return 1.0;
 		}
 
+		/// <summary>
+		/// 缩放比例的兜底：用已截到的位图像素数 ÷ 屏幕物理像素数 反推。
+		///
+		/// 场景：Loaded 阶段窗口刚创建，PresentationSource 可能还没建立，
+		/// GetDeviceScaleX() 会返回 1.0 —— 那 125% 下窗口就会按 DIP 直接用物理像素尺寸，
+		/// 超出屏幕边界。此时位图已经截好（像素数 = 物理宽度），据此反推最准确。
+		/// </summary>
+		private double GetFallbackScaleX(Rectangle physicalBounds)
+		{
+			BitmapSource source = RootCanvasBackgroundImage.ImageSource as BitmapSource;
+			if (source != null && source.PixelWidth > 0 && physicalBounds.Width > 0)
+			{
+				return (double)source.PixelWidth / physicalBounds.Width;
+			}
+			return 1.0;
+		}
+
+		private double GetFallbackScaleY(Rectangle physicalBounds)
+		{
+			BitmapSource source = RootCanvasBackgroundImage.ImageSource as BitmapSource;
+			if (source != null && source.PixelHeight > 0 && physicalBounds.Height > 0)
+			{
+				return (double)source.PixelHeight / physicalBounds.Height;
+			}
+			return 1.0;
+		}
+
 		private double GetDeviceScaleY()
 		{
 			PresentationSource source = PresentationSource.FromVisual(this);
@@ -157,16 +202,28 @@ namespace PPTServiceUltra
 		private void SetWindowRect()
 		{
 			WindowStartupLocation = WindowStartupLocation.Manual;
-			// 与 InitializeMagnifierWindow 的截图用同一个 SystemParameters 虚拟屏矩形：
-			// SystemParameters.VirtualScreen* 是 WPF 的 DIP 值，实测=3840×2160，与用户在
-			// Windows 设置里看到的 100% 3840×2160 一致。直接赋给 Left/Top/Width/Height 即可，
-			// 不再除以 DpiFactor（那会把 3840 错误地缩成 3072）。
-			// 位图与窗口用同一来源同一数值，Stretch=Fill 必然铺满，且不会 BitBlt 到屏幕外产生黑边。
+			// 截图用的是**物理像素**矩形（GetSystemMetrics），而窗口的
+			// Left/Top/Width/Height 是 **DIP**。两者必须显式换算，否则：
+			//   125% 缩放下 1920×1080 物理 → 窗口 Width=1920 DIP = 2400 物理 → 超出屏幕边界，
+			//   同时 BitBlt 只截到 1920×1080 物理（正确），但拉伸铺到 2400×1350 → 内容被放大 125%。
+			// 这正是用户实测的「PPT 放映页面缩放变大、内容超出屏幕边界」。
+			//
+			// 换算系数用 WPF 运行时的 TransformToDevice（真实 DPI 比例），
+			// 不用反射 SystemParameters.DpiX —— 后者在 4K 100% 下曾得到 120
+			// （实际应为 96），会把 3840 错缩成 3072。
 			Rectangle screenBounds = GetPresentationScreenBounds();
-			Left = screenBounds.Left;
-			Top = screenBounds.Top;
-			Width = (double)screenBounds.Width;
-			Height = (double)screenBounds.Height;
+			double scaleX = GetDeviceScaleX();
+			double scaleY = GetDeviceScaleY();
+			if (scaleX <= 1.0 && scaleY <= 1.0)
+			{
+				// 还没拿到 PresentationSource：用位图实际像素数反推比例。
+				scaleX = GetFallbackScaleX(screenBounds);
+				scaleY = GetFallbackScaleY(screenBounds);
+			}
+			Left = screenBounds.Left / scaleX;
+			Top = screenBounds.Top / scaleY;
+			Width = screenBounds.Width / scaleX;
+			Height = screenBounds.Height / scaleY;
 			AdjustButtonBorderMargin();
 			AdjustMagnifierBorder();
 		}

@@ -1,4 +1,6 @@
-﻿using System;
+﻿using System.Text;
+using System.IO;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
@@ -53,9 +55,58 @@ namespace PPTServiceUltra
 		private WinEventProc _winEventProc;
 		private KeyboardProc _keyboardProc;
 
+		// 缓存已绑定的 Application / Presentation。
+		//
+		// 之前每轮轮询都重新 Marshal.GetActiveObject + 重新匹配放映窗口，
+		// 一轮下来 20~25 次后期绑定 COM 调用，且全部跑在 UI 线程（DispatcherTimer），
+		// 放映时 Office 疯狂创建/销毁窗口又会触发 WinEvent 钩子无节流地再排一次轮询
+		// ——形成正反馈，WPF 消息循环被饿死，表现为「只有 WinEvent 通道卡顿」。
+		//
+		// 缓存后每轮只需读页码（2~3 次调用），绑定只在放映窗口变化或对象失效时重做。
+		private object _cachedApp;
+		private object _cachedPresentation;
+		private IntPtr _cachedShowHwnd;
+
+		// 缓存匹配到的放映窗口对象。
+		//
+		// Office 的 SlideShowWindow.HWND 实测返回 0，所以 MatchSlideWindow 里的
+		// 「按 HWND 匹配」在 Office 下永远匹配不上，每轮都要把 SlideShowWindows
+		// 整个集合遍历一遍（每次 Item(i) + HWND 两次后期绑定调用）。
+		// 放映窗口在同一场放映内不会变，记住它即可省掉每轮的这笔开销。
+		private object _cachedShowWindow;
+
+		/// <summary>记下本轮绑定到的对象，供后续轮询与缩略图导出复用。</summary>
+		private void CacheBinding(IntPtr showHwnd, object app, object presentation)
+		{
+			_cachedApp = app;
+			_cachedPresentation = presentation;
+			_cachedShowHwnd = showHwnd;
+		}
+
+		/// <summary>清掉缓存的绑定（放映窗口变了或对象已失效）。</summary>
+		private void ClearCache()
+		{
+			// 不 Release 这些 RCW：它们与 Application 共享 COM 身份计数，
+			// 提前释放会让后续访问报「COM 对象已分离」。只清引用，由 GC 回收。
+			_cachedApp = null;
+			_cachedPresentation = null;
+			_cachedShowHwnd = IntPtr.Zero;
+			_cachedShowWindow = null;
+		}
+
 		protected override IntPtr FindShowWindow()
 		{
-			IntPtr hwnd = ProcessHelper.FindSlideShowWindow();
+			// 优先用本通道自带的「放映特征标题」查找。
+			//
+			// 公共的 ProcessHelper.FindSlideShowWindow() 的「全屏」判据
+			//（接近全屏 + 有 Owner）会把**最大化的 WPS 编辑窗口**误判成放映窗口，
+			// 于是工具栏绑到编辑窗口上、层级错乱。ROT 通道早已改用自建查找，
+			// 这里同样自建一套，不动公共代码。
+			IntPtr hwnd = FindShowWindowByShowTitle();
+			if (hwnd == IntPtr.Zero)
+			{
+				hwnd = ProcessHelper.FindSlideShowWindow();
+			}
 			if (hwnd != IntPtr.Zero)
 			{
 				int page;
@@ -66,6 +117,70 @@ namespace PPTServiceUltra
 				}
 			}
 			return hwnd;
+		}
+
+		/// <summary>
+		/// 按「放映特征标题」查找放映窗口（本通道自建，不依赖公共检测）。
+		///
+		/// WPS 放映窗口实测标题：WPS Presentation Slide Show - [演示文稿1.pptx]
+		/// Office 放映窗口实测标题：PowerPoint 幻灯片放映  -   演示文稿1
+		/// 编辑窗口标题：演示文稿1.pptx - WPS 演示 / Microsoft PowerPoint - 演示文稿1
+		/// —— 编辑窗口不含任何放映特征，天然被排除。
+		/// </summary>
+		private static IntPtr FindShowWindowByShowTitle()
+		{
+			IntPtr candidate = IntPtr.Zero;
+			EnumWindows(delegate(IntPtr handle, IntPtr parameter)
+			{
+				try
+				{
+					if (candidate != IntPtr.Zero || !WindowsApi.IsWindowVisible(handle))
+					{
+						return true;
+					}
+					string title = ReadWindowTitle(handle);
+					if (!string.IsNullOrWhiteSpace(title) && LooksLikeShowWindowTitle(title))
+					{
+						candidate = handle;
+					}
+				}
+				catch
+				{
+					// 单个窗口枚举失败不影响其它窗口。
+				}
+				return true;
+			}, IntPtr.Zero);
+			return candidate;
+		}
+
+		/// <summary>标题是否带「放映窗口」特征。</summary>
+		private static bool LooksLikeShowWindowTitle(string title)
+		{
+			if (string.IsNullOrWhiteSpace(title))
+			{
+				return false;
+			}
+			string text = title.Trim();
+			if (text.StartsWith("WPS Presentation Slide Show", StringComparison.OrdinalIgnoreCase) ||
+				text.StartsWith("PowerPoint Slide Show", StringComparison.OrdinalIgnoreCase) ||
+				text.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0)
+			{
+				return true;
+			}
+			return text.IndexOf("放映", StringComparison.Ordinal) >= 0 ||
+				text.IndexOf("播放", StringComparison.Ordinal) >= 0;
+		}
+
+		private static string ReadWindowTitle(IntPtr handle)
+		{
+			int length = GetWindowTextLength(handle);
+			if (length <= 0)
+			{
+				return string.Empty;
+			}
+			StringBuilder text = new StringBuilder(length + 1);
+			GetWindowText(handle, text, text.Capacity);
+			return text.ToString();
 		}
 
 		protected override void OnStart()
@@ -105,14 +220,18 @@ namespace PPTServiceUltra
 		private void OnWinEvent(IntPtr hook, uint eventType, IntPtr hwnd,
 			int idObject, int idChild, uint eventThread, uint eventTime)
 		{
-			// 用了 Microsoft.Office.Interop.PowerPoint 命名空间后 Application 有歧义，
-			// 这里明确指向 WPF 的 Application。
-			System.Windows.Application current = System.Windows.Application.Current;
-			if (current == null)
-			{
-				return;
-			}
-			current.Dispatcher.BeginInvoke(new Action(PollOnce));
+			// 钩子是**系统范围**的（idProcess=0, idThread=0），放映时 Office 会
+			// 疯狂创建/销毁窗口，钩子回调密度极高。
+			//
+			// 旧写法每次钩子都 Dispatcher.BeginInvoke(PollOnce)，而 PollOnce 一轮要
+			// 20~25 次后期绑定 COM 调用且全部跑在 UI 线程 —— 于是形成正反馈：
+			//   COM 调用 → 触发窗口创建/销毁 → 钩子 → 再排一次全量 COM 轮询 → …
+			// WPF 消息循环被饿死，表现为「只有 WinEvent 通道卡顿，
+			// 工具栏与设置窗口无响应」，而 COM / COM增强 / ROT 都不卡。
+			//
+			// 现在钩子什么都不做：轮询本来就由基类的 300ms 定时器无条件驱动
+			//（见 WindowPptDriverBase.OnStart），钩子只是额外的加速手段，
+			// 不是必需路径。去掉它就把「事件频率」与「COM 频率」彻底解耦。
 		}
 
 		private IntPtr OnKeyboardEvent(int code, IntPtr wParam, IntPtr lParam)
@@ -150,17 +269,28 @@ namespace PPTServiceUltra
 			return foregroundPid != 0 && foregroundPid == showPid;
 		}
 
-		private static bool TryReadSlideInfoFromCom(IntPtr expectedHwnd, out int page, out int total)
+		private bool TryReadSlideInfoFromCom(IntPtr expectedHwnd, out int page, out int total)
 		{
 			page = 0;
 			total = 0;
-			object app;
-			object presentation;
-			// 按放映窗口所属软件挑 Application：Office/WPS 同时打开时，
-			// 固定顺序试 ProgID 会绑到另一个软件，读出错误的页码/页数。
-			if (!BindSlideApplication(expectedHwnd, out app, out presentation))
+			object app = null;
+			object presentation = null;
+			// 优先复用缓存的 Application：Marshal.GetActiveObject 在 Office 下要遍历 ROT
+			// 并跨 apartment 封送，是整个流程里最贵的单步。只有放映窗口变了、
+			// 或缓存对象失效时才重新绑定。
+			if (_cachedApp != null && _cachedShowHwnd == expectedHwnd)
 			{
-				return false;
+				app = _cachedApp;
+				presentation = _cachedPresentation;
+			}
+			else
+			{
+				// 按放映窗口所属软件挑 Application：Office/WPS 同时打开时，
+				// 固定顺序试 ProgID 会绑到另一个软件，读出错误的页码/页数。
+				if (!BindSlideApplication(expectedHwnd, out app, out presentation))
+				{
+					return false;
+				}
 			}
 			object window = null;
 			object view = null;
@@ -168,11 +298,24 @@ namespace PPTServiceUltra
 			object slides = null;
 			try
 			{
-				window = MatchSlideWindow(app, expectedHwnd);
+				// 同一场放映内放映窗口不会变，优先复用缓存的窗口对象，
+				// 省掉每轮遍历 SlideShowWindows 集合的开销
+				// （Office 的 SlideShowWindow.HWND 返回 0，按 HWND 匹配永远不中，
+				//  每轮都得把集合整个走一遍）。
+				window = _cachedShowWindow;
 				if (window == null)
 				{
-					return false;
+					window = MatchSlideWindow(app, expectedHwnd);
+					if (window == null)
+					{
+						// 匹配不上说明缓存已失效，下轮重新绑定。
+						ClearCache();
+						return false;
+					}
+					_cachedShowWindow = window;
 				}
+				// 记下绑定到的放映窗口，供缩略图导出复用（不必重新绑定）。
+				CacheBinding(expectedHwnd, app, presentation);
 				view = GetProperty(window, "View");
 				slide = GetProperty(view, "Slide");
 				page = ToInt(GetProperty(slide, "SlideIndex"));
@@ -225,6 +368,63 @@ namespace PPTServiceUltra
 				// 提前 Release 会让后续再取同一对象报"COM 对象已分离"，
 				// 表现为放映窗口取不到、页码读不出、工具栏不显示。
 				// 交由 GC 回收即可。
+			}
+		}
+
+		/// <summary>
+		/// 缩略图导出：走 Presentation.Slides 集合的**后期绑定** Export。
+		///
+		/// 与 ROT / COM增强 一致：不用强类型 Slide（早期绑定强转在 WPS 下会失败，
+		/// 集合会空），用 InvokeMember("Export") 在 Office 与 WPS 下都能导出。
+		/// </summary>
+		public override bool ExportThumbnail(int slideIndex, string filePath, int width, int height)
+		{
+			object presentation = _cachedPresentation;
+			if (presentation == null)
+			{
+				// 还没绑定成功（轮询尚未跑过）：临时绑一次。
+				object app;
+				object tempPresentation;
+				if (!BindSlideApplication(_hwnd, out app, out tempPresentation))
+				{
+					return false;
+				}
+				presentation = tempPresentation;
+			}
+			object slidesObject = null;
+			object slide = null;
+			try
+			{
+				slidesObject = GetProperty(presentation, "Slides");
+				if (slidesObject == null)
+				{
+					return false;
+				}
+				slide = GetIndexedProperty(slidesObject, "Item", slideIndex);
+				if (slide == null)
+				{
+					// WPS 的集合接受具名 "Item"，但 Office 的 Slides 后期绑定有时
+					// 只认默认成员（匿名索引器）。再试一次默认成员取页。
+					slide = GetIndexedProperty(slidesObject, "", slideIndex);
+				}
+				if (slide == null)
+				{
+					return false;
+				}
+				slide.GetType().InvokeMember("Export", BindingFlags.InvokeMethod, null, slide,
+					new object[] { filePath, "jpg", width, height });
+				return File.Exists(filePath);
+			}
+			catch (Exception ex)
+			{
+				Log.WriteDebug("WinEvent export thumbnail failed at " + slideIndex + ": " + ex.Message);
+				return false;
+			}
+			finally
+			{
+				// 不 Release：与 Application 的 RCW 共享 COM 身份计数，交由 GC 回收。
+				slide = null;
+				slidesObject = null;
 			}
 		}
 
@@ -834,5 +1034,19 @@ namespace PPTServiceUltra
 
 		[DllImport("kernel32.dll", CharSet = CharSet.Auto)]
 		private static extern IntPtr GetModuleHandle(string moduleName);
+
+		private delegate bool WindowEnumerator(IntPtr handle, IntPtr parameter);
+
+		[DllImport("user32.dll")]
+		private static extern bool EnumWindows(WindowEnumerator callback, IntPtr parameter);
+
+		[DllImport("user32.dll")]
+		private static extern bool IsWindowVisible(IntPtr handle);
+
+		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+		private static extern int GetWindowText(IntPtr handle, StringBuilder text, int maxCount);
+
+		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+		private static extern int GetWindowTextLength(IntPtr handle);
 	}
 }
