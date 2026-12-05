@@ -162,6 +162,50 @@ namespace PPTServiceUltra
 			Height = snapshotBounds.Height / dpiFactor;
 			AdjustButtonBorderMargin();
 			AdjustMagnifierBorder();
+			LogMagnifierDiagnostics(snapshotBounds, dpiFactor);
+		}
+
+		/// <summary>
+		/// 输出放大镜的缩放诊断信息。
+		///
+		/// 缩放问题反复出现，最需要的是**实际数值**而不是推理：
+		/// 这里把截图矩形、DPI 比例、位图像素数、窗口尺寸、以及
+		/// 「位图像素数 ÷ 窗口 DIP」的比值全部打出来，
+		/// 一眼就能看出是比例算错还是坐标空间用错。
+		///
+		/// 判定方法：
+		///   - 正常（1:1 无拉伸）：像素宽 ÷ 窗口 DIP 宽 ≈ 1.25（125% 屏），
+		///     且「位图像素宽 == 窗口 DIP 宽 × 比例」；
+		///   - 若「像素宽 ÷ 窗口 DIP 宽」≈ 1.0，说明窗口按物理像素当 DIP 用了
+		///     （就是 125% 被放大 125% 的那种情况）。
+		/// </summary>
+		private void LogMagnifierDiagnostics(Rectangle snapshotBounds, double dpiFactor)
+		{
+			try
+			{
+				BitmapSource source = RootCanvasBackgroundImage.ImageSource as BitmapSource;
+				int pixelWidth = source != null ? source.PixelWidth : 0;
+				int pixelHeight = source != null ? source.PixelHeight : 0;
+				double windowWidth = ActualWidth > 0.0 ? ActualWidth : Width;
+				double windowHeight = ActualHeight > 0.0 ? ActualHeight : Height;
+				string message = string.Format(
+					"Magnifier dpi: snapshot=({0},{1} {2}x{3}) dpiFactor={4:F4} dpiX={5} " +
+					"bitmap={6}x{7} windowDip={8:F1}x{9:F1} pixelPerDip=({10:F4},{11:F4}) " +
+					"systemParamsVirtual={12}x{13}",
+					snapshotBounds.X, snapshotBounds.Y, snapshotBounds.Width, snapshotBounds.Height,
+					dpiFactor, ScreenHelper.DpiX,
+					pixelWidth, pixelHeight, windowWidth, windowHeight,
+					windowWidth > 0.0 ? pixelWidth / windowWidth : 0.0,
+					windowHeight > 0.0 ? pixelHeight / windowHeight : 0.0,
+					(int)SystemParameters.VirtualScreenWidth, (int)SystemParameters.VirtualScreenHeight);
+				// WriteDebug 是空实现（不落盘），诊断数值必须真正写进文件才能拿到，
+				// 所以用 WriteError 通道落盘，并用 [MagnifierDiag] 前缀与其它错误区分。
+				Log.WriteError("[MagnifierDiag] " + message);
+			}
+			catch (Exception ex)
+			{
+				Log.WriteError("Magnifier diagnostics failed: " + ex.Message);
+			}
 		}
 
 		/// <summary>

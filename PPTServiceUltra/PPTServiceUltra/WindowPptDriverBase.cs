@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Office.Interop.PowerPoint;
@@ -88,14 +90,159 @@ namespace PPTServiceUltra
 		/// 本场放映的演示文稿路径（基类默认拿不到，返回空串）。
 		/// 派生类可覆写：缩略图目录、分享文件名等都要用它。
 		/// </summary>
+		/// <summary>
+		/// 本场放映的强类型 Slide 列表。
+		/// 懒加载：LoadSlides 对每一页做一次后期绑定 COM 调用，页数多时
+		///（几十上百页）在 UI 线程上同步执行会明显卡顿（工具栏无响应）。
+		///
+		/// 加载失败**允许重试**：COM 刚起来时取 Slides 常常还没就绪
+		/// （用户实测过页码有延迟），「一次性尝试」会永久失败 → 缩略图永远导不出来。
+		/// </summary>
+		public List<Slide> Slides
+		{
+			get
+			{
+				EnsureSlidesLoaded();
+				return _slides;
+			}
+		}
+
+		/// <summary>
+		/// 尝试加载强类型 Slide 列表；取不到不置位标记，允许下次再试。
+		/// </summary>
+		protected void EnsureSlidesLoaded()
+		{
+			if (_slides.Count > 0 || _slidesPresentation == null)
+			{
+				return;
+			}
+			List<Slide> loaded = LoadSlides(_slidesPresentation);
+			if (loaded.Count > 0)
+			{
+				_slides.AddRange(loaded);
+				_slidesLoadAttempted = true;
+			}
+		}
+
+		/// <summary>本场放映是否已成功加载过 Slides 列表（失败时保持 false，允许下次再试）。</summary>
+		protected bool _slidesLoadAttempted;
+
+		/// <summary>用于懒加载 Slides 的演示文稿对象。</summary>
+		protected object _slidesPresentation;
+
+		/// <summary>
+		/// 取出演示文稿的强类型 Slide 列表。
+		/// 参照 ROT 通道的 LoadSlides：不依赖 as Slides 早期绑定，
+		/// 用 1 基索引逐个取 Item，再转成 Slide 供缩略图导出的兜底路径使用。
+		/// </summary>
+		protected static List<Slide> LoadSlides(object presentation)
+		{
+			List<Slide> result = new List<Slide>();
+			object slides = GetProperty(presentation, "Slides");
+			if (slides == null)
+			{
+				return result;
+			}
+			try
+			{
+				int count = ToInt(GetProperty(slides, "Count"));
+				for (int index = 1; index <= count; index++)
+				{
+					object item = GetIndexedProperty(slides, "Item", index);
+					if (item == null)
+					{
+						continue;
+					}
+					Slide slide = item as Slide;
+					if (slide != null)
+					{
+						result.Add(slide);
+					}
+				}
+			}
+			catch
+			{
+				// 取不到就返回已取到的部分，不影响其它功能。
+			}
+			return result;
+		}
+
+		/// <summary>
+		/// 后期绑定取属性；取不到返回 null。
+		/// </summary>
+		protected static object GetProperty(object target, string name)
+		{
+			if (target == null)
+			{
+				return null;
+			}
+			try
+			{
+				return target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, null);
+			}
+			catch
+			{
+				return null;
+			}
+		}
+
+		/// <summary>
+		/// 取带索引的 COM 属性（如 Slides.Item(1)）。
+		/// Item 是**带索引的属性**，必须用 BindingFlags.InvokeMethod 调用；
+		/// 用 GetProperty + 索引参数在部分 Office 上会抛 DISP_E_MEMBERNOTFOUND，
+		/// 被 catch 吞掉后返回 null → 取不到页对象 → 缩略图兜底路径失效。
+		/// 先用 InvokeMethod，失败再退回 GetProperty 兼容个别实现。
+		/// </summary>
+		protected static object GetIndexedProperty(object target, string name, int index)
+		{
+			if (target == null)
+			{
+				return null;
+			}
+			try
+			{
+				object result = target.GetType().InvokeMember(name, BindingFlags.InvokeMethod, null, target,
+					new object[] { index });
+				if (result != null)
+				{
+					return result;
+				}
+			}
+			catch
+			{
+				// 退回 GetProperty 试一次。
+			}
+			try
+			{
+				return target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target,
+					new object[] { index });
+			}
+			catch
+			{
+				return null;
+			}
+		}
+
+		/// <summary>把对象转成 int；失败返回 0。</summary>
+		protected static int ToInt(object value)
+		{
+			if (value == null)
+			{
+				return 0;
+			}
+			try
+			{
+				return Convert.ToInt32(value, CultureInfo.InvariantCulture);
+			}
+			catch
+			{
+				return 0;
+			}
+		}
+
 		public virtual string PptFilePath
 		{
 			get { return string.Empty; }
-		}
-
-		public List<Slide> Slides
-		{
-			get { return _slides; }
 		}
 
 		public PpSlideShowRangeType ShowRangeType

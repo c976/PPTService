@@ -648,6 +648,9 @@ namespace PPTServiceUltra
 			// 缩略图面板只剩占位图。
 			if (!string.IsNullOrWhiteSpace(_pptFilePath))
 			{
+				// 每场放映都重新导出缩略图：PPT 可能被编辑过（改完保存再放映），
+				// 复用上一场的成品图会显示旧内容。
+				PptAnalyzer.ResetForNewShow(_pptFilePath);
 				PptAnalyzer.InitPptAnalyzer(_pptFilePath);
 			}
 			// 新的一场放映：页码先归位到 1，再尝试读真实页码。

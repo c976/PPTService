@@ -53,6 +53,10 @@ namespace PPTServiceUltra
 		private object _slideShowWindow;
 		// 本场放映的强类型 Slide 列表：供 ExportOneThumbnail 的兜底路径使用。
 		private readonly List<Slide> _slides = new List<Slide>();
+		// 本场放映是否已尝试加载过 Slides 列表。
+		// LoadSlides 对每一页做一次 COM 调用，页数多时在 UI 线程上同步执行会卡顿，
+		// 所以必须懒加载且每场最多一次（见 Slides 属性的说明）。
+		private bool _slidesLoadAttempted;
 		// 本场放映是否已初始化过缩略图分析器。
 		// 本方法每轮轮询都会走到，反复调 InitPptAnalyzer 会重置
 		// 「已分析页」缓存字典，导致缩略图反复重导、面板只见占位图。
@@ -92,10 +96,38 @@ namespace PPTServiceUltra
 
 		public List<Slide> Slides
 		{
-			// 之前恒返回空列表 → ExportOneThumbnail 的兜底路径
-			//（后期绑定 Export 失败后改走强类型 Slide.Export）永远拿不到页对象，
-			// 缩略图导不出来。现在按 ROT 通道的 LoadSlides 同样方式填充。
-			get { return _slides; }
+			// 懒加载 + **可重试**：LoadSlides 会对每一页做一次后期绑定 COM 调用，
+			// 页数多时（几十上百页）在 UI 线程上同步执行会明显卡顿
+			//（表现为工具栏与设置窗口无响应），所以不能每轮轮询都加载。
+			//
+			// 但也不能像历史实现那样「每场只试一次」：COM 刚起来时取 Slides
+			// 常常还没就绪（页码有延迟），一次失败就再也不重试 → 缩略图永远导不出来。
+			// 所以失败就允许下次再试（见 EnsureSlidesLoaded）。
+			//
+			// 缩略图导出的主路径 ExportThumbnail 走 _presentation 的 Slides 集合
+			//（后期绑定），不依赖本列表；本列表只是导不出时的兜底。
+			get
+			{
+				EnsureSlidesLoaded();
+				return _slides;
+			}
+		}
+
+		/// <summary>
+		/// 尝试加载强类型 Slide 列表；失败不置位标记，允许下次再试。
+		/// </summary>
+		private void EnsureSlidesLoaded()
+		{
+			if (_slides.Count > 0 || _presentation == null)
+			{
+				return;
+			}
+			List<Slide> loaded = LoadSlides(_presentation);
+			if (loaded.Count > 0)
+			{
+				_slides.AddRange(loaded);
+				_slidesLoadAttempted = true;
+			}
 		}
 
 		public PpSlideShowRangeType ShowRangeType
@@ -274,9 +306,11 @@ namespace PPTServiceUltra
 			if (presentation != null)
 			{
 				_presentation = presentation;
-				// 填充强类型 Slide 列表：缩略图导出失败时的兜底路径要用。
+				// 不在这里同步加载全部页：LoadSlides 每页一次 COM 调用，
+				// 页数多时会把 UI 线程堵住几百毫秒（工具栏卡顿）。
+				// Slides 属性已改为懒加载，真正要用时再填充。
 				_slides.Clear();
-				_slides.AddRange(LoadSlides(presentation));
+				_slidesLoadAttempted = false;
 			}
 
 			// 初始化缩略图分析器：设置缩略图保存目录并初始化「已分析页」字典。
@@ -284,17 +318,27 @@ namespace PPTServiceUltra
 			// 本通道漏掉 → ThumbnailFilePath 为空 / 缓存字典是别的演示文稿的，
 			// ExportOneThumbnail 无处可写、导出的页也不被记录，
 			// 表现为「本通道缩略图出不来，ROT 正常」。
-			// 只在每场放映首次做一次：本方法每轮轮询都会走到，
-			// 反复调 InitPptAnalyzer 会重置「已分析页」缓存字典，
-			// 导致缩略图反复重导、面板只见占位图。
+			//
+			// 「每场只做一次」的保护**不能**用「一次性尝试」：COM 刚起来时
+			// 取 FullName 常还没就绪（用户实测过页码有延迟），一次失败就永不重试 →
+			// 缩略图永远导不出来。这里改成失败就允许下轮再试。
 			if (!_analyzerInitialized)
 			{
 				string beginFilePath = GetStringProperty(_presentation, "FullName");
 				if (!string.IsNullOrWhiteSpace(beginFilePath))
 				{
+					// 每场放映都重新导出缩略图：PPT 可能被编辑过（改完保存再放映），
+					// 复用上一场的成品图会显示旧内容。
+					PptAnalyzer.ResetForNewShow(beginFilePath);
 					PptAnalyzer.InitPptAnalyzer(beginFilePath);
 					_analyzerInitialized = true;
 				}
+			}
+			else
+			{
+				// 尺寸比例在 COM 就绪较晚时算不出来（Slides 为空），
+				// 这里每轮都补算一次，直到拿到正确的宽高比。
+				PptAnalyzer.RetryThumbnailSize();
 			}
 
 			IntPtr hwnd = ToIntPtr(GetProperty(window, "HWND"));

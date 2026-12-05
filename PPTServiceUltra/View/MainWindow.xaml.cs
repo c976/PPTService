@@ -1001,31 +1001,41 @@ namespace PPTServiceUltra
 			SubscribeSelectionChangedEvent();
 		}
 
+		/// <summary>
+		/// 增量更新已导出页的缩略图路径。
+		///
+		/// 只更新路径，**不**在这里解码位图：导出过程每 5 页就会调一次，
+		/// 几百页的 PPT 会在这里被反复批量解码，把 UI 线程堵住（工具栏卡顿）。
+		/// 位图交给按需加载（EnsureBitmapLoaded）——显示到哪页才解哪页。
+		/// </summary>
 		public void UpdateListBoxItem(List<string> files)
 		{
-			if (SlideItems == null)
+			if (SlideItems == null || files == null)
 			{
 				return;
 			}
-			for (int i = 0; i < SlideItems.Count; i++)
+			for (int i = 0; i < SlideItems.Count && i < files.Count; i++)
 			{
-				if (files[i] != null && !(SlideItems[i].IsPptThumbnail == "True"))
+				if (files[i] == null)
 				{
-					BitmapImage bitmapImage = LoadThumbnailBitmap(files[i]);
-					SlideItems[i].BitmapImage = bitmapImage;
-					SlideItems[i].IsPptThumbnail = "True";
+					continue;
+				}
+				SlideItem item = SlideItems[i];
+				if (item.ThumbnailPath != files[i])
+				{
+					// 路径变了（换了文件）→ 旧的位图作废，等按需重新解码。
+					item.ThumbnailPath = files[i];
+					item.BitmapImage = null;
+					item.IsPptThumbnail = "False";
 				}
 			}
+			// 立即把当前可见/选中的那几页解出来，用户不用等。
+			EnsureVisibleThumbnailsLoaded();
 		}
 
 		/// <summary>
-		/// 载入缩略图位图。
-		///
-		/// 默认的 new BitmapImage(uri) 用的是 BitmapCacheOption.OnDemand ——
-		/// **不缓存解码后的像素数据**，列表每次重绘/滚动都会重新解码，
-		/// 页数多时在 UI 线程上反复解码，表现为工具栏与设置窗口卡顿。
-		/// 改成 OnLoad：解码一次并缓存，之后渲染直接复用。
-		/// Freeze 让它成为不可变对象，便于跨线程使用。
+		/// 载入缩略图位图已移到 SlideItem.EnsureBitmapLoaded（按需解码）。
+		/// 这里保留一份给「释放内存」等特殊场景复用。
 		/// </summary>
 		private static BitmapImage LoadThumbnailBitmap(string filePath)
 		{
@@ -1033,6 +1043,7 @@ namespace PPTServiceUltra
 			{
 				BitmapImage bitmap = new BitmapImage();
 				bitmap.BeginInit();
+				// OnLoad：解码一次并缓存，之后渲染直接复用（OnDemand 每次重绘都重解码）。
 				bitmap.CacheOption = BitmapCacheOption.OnLoad;
 				bitmap.UriSource = new Uri(filePath);
 				bitmap.EndInit();
@@ -1048,13 +1059,104 @@ namespace PPTServiceUltra
 		private void CreateSlideItem(int index, string filePath)
 		{
 			bool flag = !string.IsNullOrEmpty(filePath);
+			// **不**在这里解码位图：只记路径，等这一项真的要显示时才解。
+			//
+			// 之前是建列表时就对每一页 new BitmapImage(OnLoad)：
+			// 几百页的 PPT 会在 UI 线程上一次性解码几百张图（每张 960×540），
+			// 把消息循环堵住几百毫秒到几秒，表现为「打开页数多的 PPT，工具栏卡顿」。
+			// 缩略图导出的主路径（ExportThumbnail）不依赖这些位图，
+			// 只有真正显示出来的那几页才需要解码。
 			SlideItem item = new SlideItem
 			{
 				Index = index,
 				IsPptThumbnail = flag.ToString(),
-				BitmapImage = (flag ? LoadThumbnailBitmap(filePath) : null)
+				ThumbnailPath = flag ? filePath : null,
+				BitmapImage = null
 			};
 			SlideItems.Add(item);
+		}
+
+		/// <summary>
+		/// 按需加载当前可见/选中项的缩略图位图。
+		///
+		/// 列表项被滚动进可视区域或被选中时才解码，避免一次性解码全部页。
+		/// </summary>
+		private void EnsureVisibleThumbnailsLoaded()
+		{
+			if (SlideItems == null || SlideItems.Count == 0)
+			{
+				return;
+			}
+			try
+			{
+				// 选中项优先（左右两个列表框各选一个），不受每轮上限限制。
+				EnsureSelectedThumbnailLoaded(LeftSlideListBox);
+				EnsureSelectedThumbnailLoaded(RightSlideListBox);
+				// 可视区域内的项：左右两个列表共享每轮解码上限，
+				// 避免一次性解码几百页把 UI 线程堵死。
+				int remaining = MaxThumbnailDecodePerTick;
+				remaining = EnsureItemsLoaded(LeftSlideListBox, remaining);
+				EnsureItemsLoaded(RightSlideListBox, remaining);
+			}
+			catch
+			{
+				// 解码失败不影响其它功能。
+			}
+		}
+
+		private void EnsureSelectedThumbnailLoaded(ListBox listBox)
+		{
+			if (listBox == null)
+			{
+				return;
+			}
+			int selected = listBox.SelectedIndex;
+			if (selected < 0 || SlideItems == null || selected >= SlideItems.Count)
+			{
+				return;
+			}
+			SlideItems[selected].EnsureBitmapLoaded();
+		}
+
+		/// <summary>
+		/// 每轮定时器最多解码的缩略图数量。
+		/// 即使 ListBox 因某种原因没启用虚拟化，也不会一次性把几百页全解码、
+		/// 把 UI 线程堵住几百毫秒到几秒（工具栏卡顿）。
+		/// 300ms 一轮，8 张/轮，几百页约十几秒渐进解完，用户滚动时先看到可视区。
+		/// </summary>
+		private const int MaxThumbnailDecodePerTick = 8;
+
+		/// <summary>
+		/// 只解码「已生成容器」的可视项。
+		/// 关键：listBox.Items 是数据源，含**全部** SlideItem（几百个），
+		/// 直接遍历它等于一次性全解码 —— 这正是卡顿根源。
+		/// 虚拟化面板只为可视项生成 ListBoxItem 容器，
+		/// 用 ContainerFromIndex 取不到容器的就是没显示的项，跳过。
+		/// </summary>
+		private int EnsureItemsLoaded(ListBox listBox, int remaining)
+		{
+			if (listBox == null || listBox.Items == null || remaining <= 0)
+			{
+				return remaining;
+			}
+			int count = listBox.Items.Count;
+			for (int index = 0; index < count && remaining > 0; index++)
+			{
+				DependencyObject container = listBox.ItemContainerGenerator.ContainerFromIndex(index);
+				if (container == null)
+				{
+					// 虚拟化为该视口外的项不生成容器 → 当前不可视，跳过。
+					continue;
+				}
+				SlideItem slideItem = listBox.Items[index] as SlideItem;
+				if (slideItem == null || slideItem.BitmapImage != null)
+				{
+					continue;
+				}
+				slideItem.EnsureBitmapLoaded();
+				remaining--;
+			}
+			return remaining;
 		}
 
 		private void UpdateTimerTick(object sender, EventArgs e)
@@ -1073,6 +1175,10 @@ namespace PPTServiceUltra
 				// 指针在工具栏/设置界面上时 PPT 收不到移动消息，隐藏状态会一直保持；
 				// 放映期间只补一次 ShowCursor(true)，不改 PPT 全局设置。
 				CursorVisibilityHelper.EnsureVisible();
+				// 缩略图按需解码：列表滚动后新进入可视区域的项在这里补解码。
+				// 之前是建列表时一次性解码全部页（几百页 = UI 线程堵几百毫秒到几秒，
+				// 表现为「打开页数多的 PPT，工具栏卡顿」）。
+				EnsureVisibleThumbnailsLoaded();
 				if (IsNeedUpdateTimer)
 				{
 					UpdateButtonState();
@@ -1200,6 +1306,8 @@ namespace PPTServiceUltra
 					int num = listBox.SelectedIndex + 1;
 					SetPageIndex(num);
 					PptOperator.Instance.GotoSlide(num);
+					// 选中的那一项立刻解码显示（其余项仍按需加载）。
+					EnsureSelectedThumbnailLoaded(listBox);
 					FridayReporter.ReportEventImmediately((listBox.Name == "LeftSlideListBox") ? EventID.LeftRegionThumbnailListBoxItem : EventID.RightRegionThumbnailListBoxItem);
 				}
 			});

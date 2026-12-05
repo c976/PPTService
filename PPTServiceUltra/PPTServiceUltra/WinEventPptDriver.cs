@@ -401,45 +401,6 @@ namespace PPTServiceUltra
 			return page > 0;
 		}
 
-		/// <summary>
-		/// 取出本场放映的强类型 Slide 列表。
-		///
-		/// 参照 ROT 通道的 LoadSlides：不依赖 as Slides 早期绑定，
-		/// 用 1 基索引逐个取 Item，再转成 Slide 供缩略图导出的兜底路径使用。
-		/// 转不动的项直接跳过。
-		/// </summary>
-		private static List<Slide> LoadSlides(object presentation)
-		{
-			List<Slide> result = new List<Slide>();
-			object slides = GetProperty(presentation, "Slides");
-			if (slides == null)
-			{
-				return result;
-			}
-			try
-			{
-				int count = ToInt(GetProperty(slides, "Count"));
-				for (int index = 1; index <= count; index++)
-				{
-					object item = GetIndexedProperty(slides, "Item", index);
-					if (item == null)
-					{
-						continue;
-					}
-					Slide slide = item as Slide;
-					if (slide != null)
-					{
-						result.Add(slide);
-					}
-				}
-			}
-			catch
-			{
-				// 取不到就返回已取到的部分，不影响其它功能。
-			}
-			return result;
-		}
-
 		private bool TryReadSlideInfoFromCom(IntPtr expectedHwnd, out int page, out int total)
 		{
 			page = 0;
@@ -496,24 +457,38 @@ namespace PPTServiceUltra
 				{
 					slides = GetProperty(windowPresentation, "Slides");
 					total = ToInt(GetProperty(slides, "Count"));
-					// 填充强类型 Slide 列表：缩略图导出失败时的兜底路径要用
-					// （基类的 Slides 之前一直是空列表，兜底路径永远走不通）。
+					// 不在这里同步加载全部页：LoadSlides 每页一次 COM 调用，
+					// 页数多时会把 UI 线程堵住几百毫秒（工具栏卡顿）。
+					// Slides 属性已改为懒加载（基类实现），真正要用时再填充。
+					_slidesPresentation = windowPresentation;
 					_slides.Clear();
-					_slides.AddRange(LoadSlides(windowPresentation));
+					_slidesLoadAttempted = false;
 					// 初始化缩略图分析器：设置缩略图保存目录并初始化「已分析页」字典。
 					// 与 ROT 通道的 BeginShow 保持一致 —— 之前只有 ROT 与 COM 通道调过，
 					// 本通道漏掉 → ThumbnailFilePath 为空 / 缓存字典是别的演示文稿的，
 					// ExportOneThumbnail 无处可写、导出的页也不被记录，
 					// 表现为「本通道缩略图出不来，ROT 正常」。
-					// 只在首次绑定时做一次：每轮轮询都调会反复重置缓存字典。
+					//
+					// 「每场只做一次」的保护**不能**用「一次性尝试」：COM 刚起来时
+					// 取 FullName 常还没就绪（用户实测过页码有延迟），一次失败就永不重试 →
+					// 缩略图永远导不出来。这里改成失败就允许下轮再试。
 					if (!_analyzerInitialized)
 					{
 						string filePath = GetStringProperty(windowPresentation, "FullName");
 						if (!string.IsNullOrWhiteSpace(filePath))
 						{
+							// 每场放映都重新导出缩略图：PPT 可能被编辑过（改完保存再放映），
+							// 复用上一场的成品图会显示旧内容。
+							PptAnalyzer.ResetForNewShow(filePath);
 							PptAnalyzer.InitPptAnalyzer(filePath);
 							_analyzerInitialized = true;
 						}
+					}
+					else
+					{
+						// 尺寸比例在 COM 就绪较晚时算不出来（Slides 为空），
+						// 这里每轮都补算一次，直到拿到正确的宽高比。
+						PptAnalyzer.RetryThumbnailSize();
 					}
 				}
 				if (total <= 0 && presentation != null)
@@ -1050,79 +1025,14 @@ namespace PPTServiceUltra
 			}
 		}
 
-		private static object GetProperty(object target, string name)
-		{
-			if (target == null)
-			{
-				return null;
-			}
-			try
-			{
-				return target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, null);
-			}
-			catch
-			{
-				return null;
-			}
-		}
-
-		/// <summary>
-		/// 取带索引的 COM 属性（如 SlideShowWindows.Item(1)）。
-		/// Item 是**带索引的属性**，必须用 BindingFlags.InvokeMethod 调用；
-		/// 用 GetProperty + 索引参数在本机 Office 上会抛 DISP_E_MEMBERNOTFOUND，
-		/// 被 catch 吞掉后返回 null → 放映窗口取不到 → 页码/翻页/结束放映全失效。
-		/// 先用 InvokeMethod，失败再退回 GetProperty 兼容个别实现。
-		/// </summary>
-		private static object GetIndexedProperty(object target, string name, int index)
-		{
-			if (target == null)
-			{
-				return null;
-			}
-			try
-			{
-				object result = target.GetType().InvokeMember(name, BindingFlags.InvokeMethod, null, target,
-					new object[] { index });
-				if (result != null)
-				{
-					return result;
-				}
-			}
-			catch
-			{
-				// 退回 GetProperty 试一次。
-			}
-			try
-			{
-				return target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target,
-					new object[] { index });
-			}
-			catch
-			{
-				return null;
-			}
-		}
+		// GetProperty / GetIndexedProperty / ToInt 已上移到基类 WindowPptDriverBase，
+		// 供 Slides 懒加载与本通道共用；GetIndexedProperty 保留了
+		// 「InvokeMethod 失败再退回 GetProperty」的双回退（Item 是带索引属性）。
 
 		private static string GetStringProperty(object target, string name)
 		{
 			object value = GetProperty(target, name);
 			return value == null ? string.Empty : Convert.ToString(value, CultureInfo.InvariantCulture);
-		}
-
-		private static int ToInt(object value)
-		{
-			if (value == null)
-			{
-				return 0;
-			}
-			try
-			{
-				return Convert.ToInt32(value, CultureInfo.InvariantCulture);
-			}
-			catch
-			{
-				return 0;
-			}
 		}
 
 		private static IntPtr ToIntPtr(object value)

@@ -187,7 +187,105 @@ namespace PPTServiceUltra
 			FindAlreadyAnalyzedFiles(pptFilePath, out imageFiles);
 			CreateOrGetAnalyzedIndexList();
 			CreateOrGetThumbnailFilePath();
-			SetThumbnailSize(PptOperator.Instance.Slides.FirstOrDefault());
+			// 尺寸比例按本场幻灯片算。COM 刚起来时 Slides 可能还没就绪，
+			// 那时置不上 ready，由 RetryThumbnailSize 每轮补算（可重试）。
+			Slide first = PptOperator.Instance.Slides.FirstOrDefault();
+			if (first != null)
+			{
+				SetThumbnailSize(first);
+				_thumbnailSizeReady = true;
+			}
+		}
+
+		/// <summary>
+		/// 开始一场新的放映：清掉上一场遗留的「已导出页」记录，让缩略图**重新导出**。
+		///
+		/// 为什么要重新导出：PPT 可能被编辑过（改完保存再放映），
+		/// 同一份文件路径的内容已经变了，但缓存字典是按 MD5/路径记的，
+		/// 直接复用会把**上一场的旧缩略图**显示出来。
+		///
+		/// 只清「已导出页」记录与完成标记，**保留**缩略图目录本身
+		/// （目录按 MD5 分，重建会丢磁盘缓存），导出时直接覆盖同名文件。
+		/// </summary>
+		public static void ResetForNewShow(string pptFilePath)
+		{
+			try
+			{
+				string md5 = _md5;
+				if (string.IsNullOrEmpty(md5) && !string.IsNullOrWhiteSpace(pptFilePath) &&
+					File.Exists(pptFilePath))
+				{
+					md5 = Md5SecurityUtility.GetShaFromFile(pptFilePath);
+				}
+				if (string.IsNullOrEmpty(md5))
+				{
+					return;
+				}
+				// 清掉「这一份文件已导出哪些页」的记录 → 本场会重新导出。
+				Dictionary<int, string> index;
+				if (PptMd5AndAnalyzedIndexDictionary.TryGetValue(md5, out index))
+				{
+					index.Clear();
+				}
+				else
+				{
+					PptMd5AndAnalyzedIndexDictionary[md5] = new Dictionary<int, string>();
+				}
+				// 清掉「已完成」标记，否则 FindAlreadyAnalyzedFiles 会直接返回
+				// 上一场的成品图、跳过导出。
+				AnalyzeFinishedFilePathDictionary.Remove(md5);
+				AnalyzeFinishedThumbnailPathDictionary.Remove(md5);
+				// 尺寸比例要按本次放映的幻灯片重算。
+				ResetThumbnailSizeState();
+			}
+			catch (Exception ex)
+			{
+				Log.WriteError("Reset analyzer for new show failed: " + ex.Message);
+			}
+		}
+
+		/// <summary>
+		/// 重试补算缩略图尺寸。
+		///
+		/// InitPptAnalyzer 里 SetThumbnailSize 依赖 PptOperator.Instance.Slides，
+		/// 而 COM 刚起来时页码/Slides 常常还没就绪（用户实测过这个延迟）：
+		/// 那时 Slides 为空 → 缩略图比例算不出来（仍是默认 1.7）→
+		/// 导出的缩略图尺寸与幻灯片实际比例不符，表现为「缩略图无法正常获取」。
+		///
+		/// 所以这里做成**可重试**：比例没算对时，每轮轮询都可以再试一次，
+		/// 直到拿到正确的宽高比为止。
+		/// 不能做成「只试一次」——COM 延迟时那一次会永久失败。
+		/// </summary>
+		public static void RetryThumbnailSize()
+		{
+			try
+			{
+				if (_thumbnailSizeReady)
+				{
+					return;
+				}
+				Slide slide = PptOperator.Instance.Slides.FirstOrDefault();
+				if (slide == null)
+				{
+					// COM 还没就绪，下轮再试。
+					return;
+				}
+				SetThumbnailSize(slide);
+				_thumbnailSizeReady = true;
+			}
+			catch
+			{
+				// 取不到就下轮再试。
+			}
+		}
+
+		/// <summary>缩略图尺寸（比例）是否已按实际幻灯片算好。</summary>
+		private static bool _thumbnailSizeReady;
+
+		/// <summary>每场放映开始时重置「尺寸已就绪」标记，让它能按新的幻灯片重新计算。</summary>
+		public static void ResetThumbnailSizeState()
+		{
+			_thumbnailSizeReady = false;
 		}
 
 		private static void UpdateListBoxItem()
