@@ -211,33 +211,23 @@ namespace PPTServiceUltra
 		{
 			try
 			{
-				// 必须用本场传入的文件路径算 MD5，不能用 _md5：
-				// _md5 是上一次 FindAlreadyAnalyzedFiles 留下的，换 PPT 时它指向
-				// 上一场文件 → 会清错缓存，本场仍残留上一场缩略图。
-				string md5 = string.Empty;
-				if (!string.IsNullOrWhiteSpace(pptFilePath) && File.Exists(pptFilePath))
-				{
-					md5 = Md5SecurityUtility.GetShaFromFile(pptFilePath);
-				}
-				if (string.IsNullOrEmpty(md5))
-				{
-					return;
-				}
-				_md5 = md5;
-				// 清掉「这一份文件已导出哪些页」的记录 → 本场会重新导出。
-				Dictionary<int, string> index;
-				if (PptMd5AndAnalyzedIndexDictionary.TryGetValue(md5, out index))
-				{
-					index.Clear();
-				}
-				else
-				{
-					PptMd5AndAnalyzedIndexDictionary[md5] = new Dictionary<int, string>();
-				}
-				// 清掉「已完成」标记，否则 FindAlreadyAnalyzedFiles 会直接返回
-				// 上一场的成品图、跳过导出。
-				AnalyzeFinishedFilePathDictionary.Remove(md5);
-				AnalyzeFinishedThumbnailPathDictionary.Remove(md5);
+				// 用户要求：**每放映一次就重新读取缩略图，不管是不是同一个文件、
+				// 不管文件有没有保存**。所以不能靠 MD5/路径判断"是否复用缓存"，
+				// 而是每场放映都无条件清空分析状态、强制走一次导出。
+				//
+				// 之前用 md5 精确清缓存，md5 取不到（文件没保存/临时文件）时直接 return，
+				// 会残留上一场缩略图 —— 正是用户报的问题。
+				//
+				// 清空「已导出页」索引：否则 IsAnalyzeOver() 立刻为 true，
+				// 导出线程判定已完成、一页都不导。
+				AnalyzedIndexAndThumbnailFilePathDictionary.Clear();
+				PptMd5AndAnalyzedIndexDictionary.Clear();
+				ThumbnailFilePathDictionary.Clear();
+				// 清掉「已完成」标记：FindAlreadyAnalyzedFiles 因此返回 false，
+				// AnalyzePpt 走重新导出分支，不复用上一场成品图。
+				AnalyzeFinishedFilePathDictionary.Clear();
+				AnalyzeFinishedThumbnailPathDictionary.Clear();
+				_md5 = null;
 				// 尺寸比例要按本次放映的幻灯片重算。
 				ResetThumbnailSizeState();
 			}
