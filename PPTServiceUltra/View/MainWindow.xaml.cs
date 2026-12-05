@@ -617,22 +617,20 @@ namespace PPTServiceUltra
 
 		public void UpdatePageIndex()
 		{
-			if (_isAnalyzing)
-			{
-				return;
-			}
 			SyntacticSugar.TryCatchAction(() =>
 			{
 				// 缩略图列表项数与实际页数不一致时重建。
 				//
 				// COM 首次就绪需要一两秒，InitListBoxItem()（只在 AnalyzePpt 末尾调一次）
 				// 执行时 PptOperator.Instance.SlidesCount 可能还是 1，
-				// 于是缩略图面板只建了 1 项；等 COM 就绪、拿到真实页数后没人重建，
-				// 表现为「页码读出来了但缩略图列表还是只有一页」。
-				// _isAnalyzing 为 true 时本方法直接返回，所以走到这里说明分析已完成、
-				// 缩略图字典已就绪，重建不会得到空列表。
+				// 于是缩略图面板只建了 1 项；等 COM 就绪、拿到真实页数后没人重建。
+				// 【关键】只在分析已完成（_isAnalyzing=false）时才重建：
+				// 分析未完成时字典可能为空，重建会得到空列表。
+				// 但页码刷新**不能**被 _isAnalyzing 挡住 —— 页码来自 COM，与缩略图导出无关。
+				// 之前整个方法在 _isAnalyzing=true 时直接 return，导致缩略图导出期间
+				// （页数多时要几秒）页码一直停在上一场，用户要手动点缩略图才更新。
 				int total = PptOperator.Instance.SlidesCount;
-				if (total > 1 && SlideItems != null && SlideItems.Count < total)
+				if (!_isAnalyzing && total > 1 && SlideItems != null && SlideItems.Count < total)
 				{
 					InitListBoxItem();
 				}
@@ -673,13 +671,18 @@ namespace PPTServiceUltra
 
 		private void UpdateWindowOpacity()
 		{
+			// 页码刷新独立于缩略图分析：页数多的 PPT 导出要几秒，
+			// 期间 _isAnalyzing=true，若把 UpdatePageIndex 放在这个判断里，
+			// 页码会一直停在上一场、用户要手动点缩略图才更新。
+			// 页码来自 COM，与导出无关，无条件刷新（UpdatePageIndex 内部只对
+			// 「列表重建」做 _isAnalyzing 保护）。
+			if (IsTransparent && PptOperator.Instance.IsShowing)
+			{
+				UpdatePageIndex();
+			}
 			if (!_isAnalyzing)
 			{
 				bool pptShowingState = WindowStateHelper.GetPptShowingState(this);
-				if (IsTransparent & pptShowingState)
-				{
-					UpdatePageIndex();
-				}
 				Opacity = (pptShowingState ? 1 : 0);
 			}
 		}
@@ -1106,19 +1109,96 @@ namespace PPTServiceUltra
 			}
 			try
 			{
-				// 选中项优先（左右两个列表框各选一个），不受每轮上限限制。
-				EnsureSelectedThumbnailLoaded(LeftSlideListBox);
-				EnsureSelectedThumbnailLoaded(RightSlideListBox);
-				// 可视区域内的项：左右两个列表共享每轮解码上限，
-				// 避免一次性解码几百页把 UI 线程堵死。
+				// 左右两个列表共享同一个 SlideItems 集合，但滚动位置各自独立。
+				// 必须先收集「两个列表中任一可视」的索引并集，再统一加载/释放，
+				// 否则一个列表释放、另一个列表加载同一个 SlideItem 会互相打架。
+				HashSet<int> visible = new HashSet<int>();
+				CollectVisibleIndexes(LeftSlideListBox, visible);
+				CollectVisibleIndexes(RightSlideListBox, visible);
+				// 选中项也算可视（即使滚出视口，当前页缩略图应保留）。
+				AddSelectedIndex(LeftSlideListBox, visible);
+				AddSelectedIndex(RightSlideListBox, visible);
+
 				int remaining = MaxThumbnailDecodePerTick;
-				remaining = EnsureItemsLoaded(LeftSlideListBox, remaining);
-				EnsureItemsLoaded(RightSlideListBox, remaining);
+				for (int index = 0; index < SlideItems.Count; index++)
+				{
+					SlideItem item = SlideItems[index];
+					if (item == null)
+					{
+						continue;
+					}
+					if (!visible.Contains(index))
+					{
+						// 两个列表都看不到 → 释放位图，回到占位图（省内存）。
+						if (item.BitmapImage != null)
+						{
+							item.BitmapImage = null;
+							item.IsPptThumbnail = "False";
+						}
+						continue;
+					}
+					// 可视区内：解码（受每轮上限约束，避免一帧内解码太多）。
+					if (item.BitmapImage == null && remaining > 0 &&
+						!string.IsNullOrEmpty(item.ThumbnailPath))
+					{
+						item.EnsureBitmapLoaded();
+						remaining--;
+					}
+				}
 			}
 			catch
 			{
 				// 解码失败不影响其它功能。
 			}
+		}
+
+		/// <summary>收集指定列表中当前可视（含上下缓冲）的项索引。</summary>
+		private void CollectVisibleIndexes(ListBox listBox, HashSet<int> visible)
+		{
+			if (listBox == null || listBox.Items == null)
+			{
+				return;
+			}
+			double viewportHeight = listBox.ActualHeight > 0.0 ? listBox.ActualHeight : listBox.Height;
+			int count = listBox.Items.Count;
+			for (int index = 0; index < count; index++)
+			{
+				DependencyObject container = listBox.ItemContainerGenerator.ContainerFromIndex(index);
+				FrameworkElement element = container as FrameworkElement;
+				if (element == null)
+				{
+					continue;
+				}
+				bool isVisible = true;
+				if (viewportHeight > 0.0)
+				{
+					try
+					{
+						GeneralTransform transform = element.TransformToAncestor(listBox);
+						System.Windows.Point center = transform.Transform(
+							new System.Windows.Point(element.ActualWidth / 2.0, element.ActualHeight / 2.0));
+						isVisible = center.Y >= -ThumbnailViewportBuffer &&
+							center.Y <= viewportHeight + ThumbnailViewportBuffer;
+					}
+					catch
+					{
+						isVisible = true;
+					}
+				}
+				if (isVisible)
+				{
+					visible.Add(index);
+				}
+			}
+		}
+
+		private void AddSelectedIndex(ListBox listBox, HashSet<int> visible)
+		{
+			if (listBox == null || listBox.SelectedIndex < 0)
+			{
+				return;
+			}
+			visible.Add(listBox.SelectedIndex);
 		}
 
 		private void EnsureSelectedThumbnailLoaded(ListBox listBox)
@@ -1136,45 +1216,17 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
-		/// 每轮定时器最多解码的缩略图数量。
-		/// 即使 ListBox 因某种原因没启用虚拟化，也不会一次性把几百页全解码、
-		/// 把 UI 线程堵住几百毫秒到几秒（工具栏卡顿）。
-		/// 300ms 一轮，8 张/轮，几百页约十几秒渐进解完，用户滚动时先看到可视区。
+		/// 每轮定时器最多解码的缩略图数量（避免一帧内解码太多堵住 UI 线程）。
+		/// 300ms 一轮，8 张/轮。
 		/// </summary>
 		private const int MaxThumbnailDecodePerTick = 8;
 
 		/// <summary>
-		/// 只解码「已生成容器」的可视项。
-		/// 关键：listBox.Items 是数据源，含**全部** SlideItem（几百个），
-		/// 直接遍历它等于一次性全解码 —— 这正是卡顿根源。
-		/// 虚拟化面板只为可视项生成 ListBoxItem 容器，
-		/// 用 ContainerFromIndex 取不到容器的就是没显示的项，跳过。
+		/// 可视区外缓冲：提前解码视口上下各一屏的项，滚动时不闪占位图。
+		/// 单位是 ListBox 的 DIP 高度。
 		/// </summary>
-		private int EnsureItemsLoaded(ListBox listBox, int remaining)
-		{
-			if (listBox == null || listBox.Items == null || remaining <= 0)
-			{
-				return remaining;
-			}
-			int count = listBox.Items.Count;
-			for (int index = 0; index < count && remaining > 0; index++)
-			{
-				DependencyObject container = listBox.ItemContainerGenerator.ContainerFromIndex(index);
-				if (container == null)
-				{
-					// 虚拟化为该视口外的项不生成容器 → 当前不可视，跳过。
-					continue;
-				}
-				SlideItem slideItem = listBox.Items[index] as SlideItem;
-				if (slideItem == null || slideItem.BitmapImage != null)
-				{
-					continue;
-				}
-				slideItem.EnsureBitmapLoaded();
-				remaining--;
-			}
-			return remaining;
-		}
+		private const double ThumbnailViewportBuffer = 150.0;
+
 
 		private void UpdateTimerTick(object sender, EventArgs e)
 		{

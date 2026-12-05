@@ -1005,6 +1005,10 @@ namespace PPTServiceUltra
 					SlidesCount = Presentation.Slides.Count;
 					PptFilePath = Presentation.FullName;
 				Slides = Presentation.Slides.Cast<Slide>().ToList();
+				// 每场放映无条件重置缩略图分析状态：不复用上一场的缩略图。
+				// 之前 COM 通道漏掉这一步（其它三通道都有），导致放映新 PPT 时
+				// 页码落在上一场范围内仍显示上一场的缩略图。
+				PptAnalyzer.ResetForNewShow(PptFilePath);
 				PptAnalyzer.InitPptAnalyzer(PptFilePath);
 				IsShowing = true;
 				// 记录进入放映的时刻，供「IsShowing 卡住」自愈的宽限期判定使用。
