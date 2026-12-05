@@ -94,31 +94,109 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
-		/// 取虚拟桌面在**当前进程坐标空间**里的矩形（用于 BitBlt 截图）。
+		/// 取虚拟桌面的**真实物理像素**矩形（用于 BitBlt 截图）。
 		///
-		/// 用 Win32 的 GetSystemMetrics 取虚拟桌面尺寸。关键点：这个 API 返回的
-		/// 数值与本进程 BitBlt 所用的坐标空间是**同一套**：
-		///   - 进程 DPI 感知时，它返回物理像素，BitBlt 也按物理像素；
-		///   - 进程 DPI 不感知时，它返回被系统虚拟化过的逻辑值，
-		///     BitBlt 同样按虚拟化坐标解释。
-		/// 所以两种情况下都能一次截准整块桌面，不会截到屏幕外产生黑边。
+		/// 关键（诊断日志 [MagnifierDiag] 证实）：本进程是 **DPI 不感知**的
+		/// （app.manifest 的 dpiAware 是原有逻辑，不能改），此时：
+		///   - GetSystemMetrics(SM_CXSCREEN) 返回被系统**虚拟化**的值：
+		///     1920x1080 @125% 只报 1536x864；
+		///   - 但 BitBlt / CreateCompatibleBitmap 走 GDI，用的始终是**物理像素**。
+		/// 于是拿 1536 去截物理屏幕，只截到左上 80%，位图再被拉伸铺满 1920
+		/// → 页面被放大 125%（用户实测现象）。前几版改窗口尺寸都无效，错在这。
 		///
-		/// （注意：app.manifest 里的 &lt;dpiAware&gt; 整段是注释掉的，
-		///  实际生效的是 WPF 自身的 DPI 处理，不能想当然按「物理像素」用。）
+		/// GetDeviceCaps(DESKTOPHORZRES/DESKTOPVERTRES) 返回整个虚拟桌面的
+		/// **真实物理像素**，不受 DPI 虚拟化影响 → 用它截图才能一次截全、
+		/// 且与窗口物理尺寸 1:1，不放大、无黑边。
+		/// 原点仍用 GetSystemMetrics（单显示器下恒为 0,0；该 API 报的虚拟桌面
+		/// 原点在 DPI 不感知时是逻辑值，但单屏场景无偏移，不影响）。
 		/// </summary>
+		// 最近一次取到的物理分辨率候选值，仅用于诊断日志对比各 API 是否一致。
+		private int _snapshotDevCapWidth;
+		private int _snapshotDevCapHeight;
+		private int _snapshotMetricWidth;
+		private int _snapshotMetricHeight;
+
 		private Rectangle GetSnapshotBounds()
 		{
+			// 候选 A：GetDeviceCaps —— 真实物理像素，不受 DPI 虚拟化影响。
+			int devCapWidth = 0;
+			int devCapHeight = 0;
+			IntPtr screenDc = WindowsApi.GetDC(IntPtr.Zero);
+			if (screenDc != IntPtr.Zero)
+			{
+				try
+				{
+					devCapWidth = WindowsApi.GetDeviceCaps(screenDc, WindowsApi.DesktopHorzRes);
+					devCapHeight = WindowsApi.GetDeviceCaps(screenDc, WindowsApi.DesktopVertRes);
+				}
+				finally
+				{
+					WindowsApi.ReleaseDC(IntPtr.Zero, screenDc);
+				}
+			}
+			// 候选 B：GetSystemMetrics —— DPI 不感知时是被系统虚拟化的逻辑值
+			//（如 1920x1080@125% 只报 1536x864）。
 			int x = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmXVirtualScreen);
 			int y = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmYVirtualScreen);
-			int width = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmCXVirtualScreen);
-			int height = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmCYVirtualScreen);
-			if (width <= 0 || height <= 0)
+			int metricWidth = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmCXVirtualScreen);
+			int metricHeight = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmCYVirtualScreen);
+
+			_snapshotDevCapWidth = devCapWidth;
+			_snapshotDevCapHeight = devCapHeight;
+			_snapshotMetricWidth = metricWidth;
+			_snapshotMetricHeight = metricHeight;
+
+			// 【分分辨率处理，两地都有实机验证，别再统一口径】
+			//
+			// 4K（>=3800 DIP，希沃那台 3840×2160）：走**历史验证过的逻辑**
+			//   —— 截图矩形直接用 SystemParameters.VirtualScreen*。
+			//   原因：那台设备 DPI 虚拟化下 GetSystemMetrics/Screen.Bounds 会报虚胖的
+			//   4800×2700，真实屏幕只有 3840；拿 4800 去 BitBlt 会抓到屏幕外 → 右下黑边
+			//   （2026-11-20 诊断日志定位、2fe7dda 修复）。绝不能碰这条路径。
+			//
+			// <4K（如 1920×1080@125%）：用 DESKTOPHORZRES 的**真实物理像素**。
+			//   原因：进程 DPI 不感知时 GetSystemMetrics 被虚拟化成 1536×864，
+			//   但 BitBlt 按物理像素工作 → 只截了物理屏幕左上 80%，位图被拉伸放大 125%。
+			//   DESKTOPHORZRES 按 MSDN 返回真实物理 1920×1080，一次截全、1:1 铺满。
+			bool isFourK = IsFourKDisplay();
+			int width;
+			int height;
+			if (isFourK)
 			{
-				// 兜底：用主屏尺寸（同样是当前进程坐标空间的值）。
-				System.Drawing.Size size = System.Windows.Forms.SystemInformation.PrimaryMonitorSize;
-				return new Rectangle(0, 0, size.Width, size.Height);
+				width = (int)SystemParameters.VirtualScreenWidth;
+				height = (int)SystemParameters.VirtualScreenHeight;
+				if (width <= 0 || height <= 0)
+				{
+					width = devCapWidth;
+					height = devCapHeight;
+				}
 			}
-			return new Rectangle(x, y, width, height);
+			else
+			{
+				width = devCapWidth > 0 ? devCapWidth : metricWidth;
+				height = devCapHeight > 0 ? devCapHeight : metricHeight;
+				if (width <= 0 || height <= 0)
+				{
+					System.Drawing.Size size = System.Windows.Forms.SystemInformation.PrimaryMonitorSize;
+					width = size.Width;
+					height = size.Height;
+				}
+			}
+			// 原点：单显示器下虚拟桌面原点恒为 (0,0)；4K 路径与窗口同用 SystemParameters，
+			// <4K 路径的物理原点与 DESKTOPHORZRES 坐标系一致。
+			return new Rectangle(isFourK ? (int)SystemParameters.VirtualScreenLeft : x,
+				isFourK ? (int)SystemParameters.VirtualScreenTop : y, width, height);
+		}
+
+		/// <summary>
+		/// 是否 4K 及以上显示器。阈值 3800 与项目 Adaptive3800 工具栏档位一致：
+		/// 3840×2160 走历史 SystemParameters 截图逻辑（希沃设备不能回归黑边），
+		/// 1920×1080 等走 DESKTOPHORZRES 物理像素逻辑。
+		/// </summary>
+		private static bool IsFourKDisplay()
+		{
+			return SystemParameters.VirtualScreenWidth >= 3800 ||
+				SystemParameters.VirtualScreenHeight >= 2200;
 		}
 
 		private void InitializeMagnifierWindow()
@@ -136,33 +214,29 @@ namespace PPTServiceUltra
 		private void SetWindowRect()
 		{
 			WindowStartupLocation = WindowStartupLocation.Manual;
-			// 截图矩形（GetSystemMetrics）与窗口尺寸单位不同：
-			// 截图是**物理像素**，而 Window.Left/Top/Width/Height 是 **DIP**，
-			// 必须除以 DPI 比例才能对上。
+			// 窗口尺寸用 **DIP**，且唯一来源是 SystemParameters.VirtualScreen*。
 			//
-			// 比例用 ScreenHelper.DpiFactor（= SystemParameters.DpiX / 96），
-			// 与 WindowStateHelper.UpdateWindowRect 完全同一口径 —— 那是本项目
-			// 已经在用、且验证过的物理→DIP 换算路径（批注层跟随 PPT 放映窗口
-			// 就靠它，位置一直是对的）。
+			// 为什么不用「截图物理像素 / DpiFactor」：本进程 DPI 不感知，
+			// ScreenHelper.DpiFactor 恒为 1.0（诊断实测），而截图物理宽已是 1920，
+			// 1920/1.0=1920 DIP → WPF 在 125% 下渲染成 2400 物理 → 溢出屏幕。
 			//
-			// 前两版为什么都不对：
-			//   - 用 TransformToDevice：Loaded 时 PresentationSource 还没建好，
-			//     恒返回 1.0 → 125% 下窗口按物理像素当 DIP 用（1920 DIP = 2400 物理），
-			//     内容被拉伸 125%、超出屏幕边界；
-			//   - 其兜底 GetFallbackScale 是「位图像素数 ÷ 截图矩形宽」，
-			//     位图本来就是按那个矩形截的，比值恒为 1，等于没有兜底。
-			//   - 改用 SystemParameters.VirtualScreen*：那是 WPF 内部按
-			//     **系统 DPI** 换算的 DIP 值，在多屏 DPI 不一致时会与实际不符；
-			//     单屏下虽然对，但与项目既有口径不一致，容易再被改坏。
-			Rectangle snapshotBounds = GetSnapshotBounds();
-			double dpiFactor = GetDpiFactor();
-			Left = snapshotBounds.Left / dpiFactor;
-			Top = snapshotBounds.Top / dpiFactor;
-			Width = snapshotBounds.Width / dpiFactor;
-			Height = snapshotBounds.Height / dpiFactor;
+			// SystemParameters.VirtualScreen* 是 WPF 自己的 DIP 值，两地都已验证：
+			//   - 用户机 1920x1080@125%（DPI 不感知）：报 1536x864 DIP → 渲染成 1920x1080 物理，铺满；
+			//   - 希沃 4K@100%（虚拟化虚胖）：报 3840x2160 DIP → 渲染成 3840x2160 物理，铺满、无黑边。
+			// 这是 2026-11-20 诊断日志定下的口径（截图/铺屏都用 SystemParameters，
+			// 绝不用 Screen.Bounds / TransformToDevice，否则黑边与配额崩溃回归）。
+			Rectangle dipBounds = new Rectangle(
+				(int)SystemParameters.VirtualScreenLeft,
+				(int)SystemParameters.VirtualScreenTop,
+				(int)SystemParameters.VirtualScreenWidth,
+				(int)SystemParameters.VirtualScreenHeight);
+			Left = dipBounds.Left;
+			Top = dipBounds.Top;
+			Width = dipBounds.Width;
+			Height = dipBounds.Height;
 			AdjustButtonBorderMargin();
 			AdjustMagnifierBorder();
-			LogMagnifierDiagnostics(snapshotBounds, dpiFactor);
+			LogMagnifierDiagnostics(GetSnapshotBounds(), dipBounds);
 		}
 
 		/// <summary>
@@ -179,25 +253,26 @@ namespace PPTServiceUltra
 		///   - 若「像素宽 ÷ 窗口 DIP 宽」≈ 1.0，说明窗口按物理像素当 DIP 用了
 		///     （就是 125% 被放大 125% 的那种情况）。
 		/// </summary>
-		private void LogMagnifierDiagnostics(Rectangle snapshotBounds, double dpiFactor)
+		private void LogMagnifierDiagnostics(Rectangle snapshotBounds, Rectangle dipBounds)
 		{
 			try
 			{
 				BitmapSource source = RootCanvasBackgroundImage.ImageSource as BitmapSource;
 				int pixelWidth = source != null ? source.PixelWidth : 0;
 				int pixelHeight = source != null ? source.PixelHeight : 0;
-				double windowWidth = ActualWidth > 0.0 ? ActualWidth : Width;
-				double windowHeight = ActualHeight > 0.0 ? ActualHeight : Height;
+				double dpiFactor = GetDpiFactor();
 				string message = string.Format(
-					"Magnifier dpi: snapshot=({0},{1} {2}x{3}) dpiFactor={4:F4} dpiX={5} " +
-					"bitmap={6}x{7} windowDip={8:F1}x{9:F1} pixelPerDip=({10:F4},{11:F4}) " +
-					"systemParamsVirtual={12}x{13}",
-					snapshotBounds.X, snapshotBounds.Y, snapshotBounds.Width, snapshotBounds.Height,
+					"Magnifier: is4K={0} snapshot={1}x{2} devCap={3}x{4} getSysMetrics={5}x{6} " +
+					"dpiFactor={7:F4} dpiX={8} bitmap={9}x{10} windowDip={11:F1}x{12:F1} " +
+					"pixelPerDip=({13:F4},{14:F4})",
+					IsFourKDisplay(),
+					snapshotBounds.Width, snapshotBounds.Height,
+					_snapshotDevCapWidth, _snapshotDevCapHeight,
+					_snapshotMetricWidth, _snapshotMetricHeight,
 					dpiFactor, ScreenHelper.DpiX,
-					pixelWidth, pixelHeight, windowWidth, windowHeight,
-					windowWidth > 0.0 ? pixelWidth / windowWidth : 0.0,
-					windowHeight > 0.0 ? pixelHeight / windowHeight : 0.0,
-					(int)SystemParameters.VirtualScreenWidth, (int)SystemParameters.VirtualScreenHeight);
+					pixelWidth, pixelHeight, dipBounds.Width, dipBounds.Height,
+					dipBounds.Width > 0.0 ? pixelWidth / dipBounds.Width : 0.0,
+					dipBounds.Height > 0.0 ? pixelHeight / dipBounds.Height : 0.0);
 				// WriteDebug 是空实现（不落盘），诊断数值必须真正写进文件才能拿到，
 				// 所以用 WriteError 通道落盘，并用 [MagnifierDiag] 前缀与其它错误区分。
 				Log.WriteError("[MagnifierDiag] " + message);

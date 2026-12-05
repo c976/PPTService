@@ -638,31 +638,50 @@ namespace PPTServiceUltra
 
 		private void BeginShow()
 		{
-			_pptFilePath = GetStringProperty(_presentation, "FullName");
-			_slidesObject = GetProperty(_presentation, "Slides");
-			_slides = LoadSlides(_presentation);
-			_slidesCount = GetSlidesCount(_presentation);
-			// 初始化缩略图分析器：设置缩略图保存目录并初始化「已分析页」字典。
-			// 之前只有 COM 通道在 SlideShowBegin 里调过这里，ROT 通道漏掉 →
-			// ThumbnailFilePath 为空，ExportOneThumbnail 无处可写，
-			// 缩略图面板只剩占位图。
-			if (!string.IsNullOrWhiteSpace(_pptFilePath))
-			{
-				// 每场放映都重新导出缩略图：PPT 可能被编辑过（改完保存再放映），
-				// 复用上一场的成品图会显示旧内容。
-				PptAnalyzer.ResetForNewShow(_pptFilePath);
-				PptAnalyzer.InitPptAnalyzer(_pptFilePath);
-			}
-			// 新的一场放映：页码先归位到 1，再尝试读真实页码。
-			// 之前直接 _currentPage = GetCurrentPage(...)：COM 还没准备好时返回 0，
-			// 而 _currentPage 是上一场留下的旧值（上一场可能停在第 37 页），
-			// 于是新一轮一开始工具栏先显示 37，等 2~3 秒后 COM 通了才跳回 1。
-			// 现在无论读到什么都先归 1，读到真实页码再覆盖。
+			// 【第一步：无条件重置页码为 1】必须放在所有缩略图/页数 COM 调用之前。
+			// 上一版把 LoadSlides / InitPptAnalyzer 放在归 1 之前，COM 刚起来时这些
+			// 逐页 COM 调用会抛异常，被 PollTick 的 TryCatchAction 吞掉 →
+			// 归 1 与 ShowBegin 全都不执行（用户实测「改了缩略图后页码不重置」）。
+			// 缩略图初始化失败绝不能影响页码重置与工具栏显示。
 			_currentPage = 1;
-			int beginPage = GetCurrentPage(_slideShowWindow);
-			if (beginPage > 0)
+			_pptFilePath = GetStringProperty(_presentation, "FullName");
+			// 缩略图分析器的初始化是「有则更好」的事后步骤，单独兜异常：
+			// 每场放映都重新导出（PPT 可能被编辑过），但失败不影响本场放映本身。
+			try
 			{
-				_currentPage = beginPage;
+				if (!string.IsNullOrWhiteSpace(_pptFilePath))
+				{
+					PptAnalyzer.ResetForNewShow(_pptFilePath);
+					PptAnalyzer.InitPptAnalyzer(_pptFilePath);
+				}
+			}
+			catch (Exception ex)
+			{
+				Log.WriteDebug("RotPptDriver InitPptAnalyzer failed: " + ex.Message);
+			}
+			// 【第二步：清掉上一场的放映窗口引用】
+			// 上一场的 _slideShowWindow 若残留，GetCurrentPage 读到的还是上一场页码，
+			// 会把刚归的 1 覆盖掉（用户实测「显示还是上一次的值」）。
+			// 【不能 SafeRelease】这些 RCW 与 Application 共享 COM 身份计数，
+			// Release 会让引用计数归零，后续再访问报「COM 对象已分离」
+			// （c341b14 历史教训：RCW 现取现用、不释放）。这里只清引用交给 GC，
+			// 不动引用计数。清掉后本轮不再读页码（保持 1），
+			// 等下一轮 PollOnce 重新绑到新场窗口后读到真实页码。
+			_slideShowWindow = null;
+			// 页数/Slides 列表同样可能因 COM 未就绪而失败，与页码初始化隔离。
+			try
+			{
+				_slidesObject = GetProperty(_presentation, "Slides");
+				int count = GetSlidesCount(_presentation);
+				if (count > 0)
+				{
+					_slidesCount = count;
+					_slides = LoadSlides(_presentation);
+				}
+			}
+			catch (Exception ex)
+			{
+				Log.WriteDebug("RotPptDriver load slides in BeginShow failed: " + ex.Message);
 			}
 			_hwnd = ResolveShowWindowHandle();
 			if (_hwnd != IntPtr.Zero)

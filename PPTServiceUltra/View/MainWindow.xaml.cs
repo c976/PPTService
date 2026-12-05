@@ -340,15 +340,32 @@ namespace PPTServiceUltra
 					// 下面的 COM 调用各自独立保护，任何一个失败都只跳过它自己，
 					// 不再中断整条工具栏/批注状态初始化链。
 					AnnotationController.Reset();
+					// 新放映先无条件显示 1，再去读 COM 的真实页码：
+					// 之前是先 TryComAction 读 CurrentShowPosition 再 SetPageIndex，
+					// COM 未就绪时读失败被吞掉 → _currentPageIndex 保持上一场旧值 →
+					// SetPageIndex 显示旧页码（用户实测「重置没成功、2~3s 后才正常」）。
+					// 现在先显示 1 兜底，读到有效页码再覆盖；读不到就稳定停在 1。
+					_currentPageIndex = 1;
+					SetPageIndex(1);
 					SyntacticSugar.TryComAction(() =>
 					{
-						_currentPageIndex = PptOperator.Instance.CurrentShowPosition;
+						int page = PptOperator.Instance.CurrentShowPosition;
+						if (page > 0)
+						{
+							_currentPageIndex = page;
+							SetPageIndex(page);
+						}
 					});
-					SyntacticSugar.TryComAction(() => SetPageIndex(_currentPageIndex));
 					SyntacticSugar.TryComAction(() => SetLeftRightOpacity());
 					SyntacticSugar.TryComAction(() =>
-						AnnotationController.ShowPage(PptOperator.Instance.CurrentShowPosition));
+						AnnotationController.ShowPage(_currentPageIndex));
 				});
+				// 每场放映都重新构建缩略图列表，不复用上一场的：
+				// AnalyzePpt 里 pptFilePath == _prePptFilePath 且缓存命中时会跳过重建，
+				// 导致重新放映（或同一文件编辑后再放映）残留上一场的缩略图。
+				// 驱动层的 ResetForNewShow 已清 PptAnalyzer 的「已导出页」字典，
+				// 这里再清路径标记，确保 AnalyzePpt 走重建分支。
+				_prePptFilePath = null;
 				SyntacticSugar.CurrentDispatcherBeginInvoke(AnalyzePpt);
 			});
 		}

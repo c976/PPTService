@@ -162,6 +162,20 @@ namespace PPTServiceUltra
 		[DllImport("gdi32.dll")]
 		public static extern int GetDeviceCaps(IntPtr hdc, int nIndex);
 
+		/// <summary>
+		/// 取屏幕设备上下文（hWnd 传 IntPtr.Zero 表示整个虚拟桌面）。
+		/// 配 GetDeviceCaps(DESKTOPHORZRES/DESKTOPVERTRES) 取**真实物理像素**分辨率：
+		/// 该数值不受进程 DPI 虚拟化影响，DPI 不感知进程里 GetSystemMetrics 返回
+		/// 的是虚拟化逻辑值（如 1920x1080@125% 报 1536x864），只有这里报 1920x1080。
+		/// 用完必须 ReleaseDC(IntPtr.Zero, hdc)。
+		/// </summary>
+		[DllImport("user32.dll")]
+		public static extern IntPtr GetDC(IntPtr hWnd);
+
+		/// <summary>GetDeviceCaps 索引：整个虚拟桌面的物理宽/高（像素）。</summary>
+		public const int DesktopHorzRes = 118;
+		public const int DesktopVertRes = 117;
+
 		[DllImport("setupapi.dll", SetLastError = true)]
 		private static extern IntPtr SetupDiGetClassDevs(ref Guid classGuid, uint enumerator, IntPtr hwndParent, Digcf flags);
 

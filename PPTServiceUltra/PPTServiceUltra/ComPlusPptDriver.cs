@@ -362,38 +362,34 @@ namespace PPTServiceUltra
 			{
 				_slidesCount = total;
 			}
-			int page = GetCurrentShowPosition(_slideShowWindow);
-			if (page > 0)
+			// 【新放映先清上一轮页码，再去读】必须在读 COM 之前判定：
+			// COM 从上一场切到新场有 2~3 秒延迟，期间 GetCurrentShowPosition 读到的
+			// 是**上一场残留的页码**（如上一场停在第 37 页），不是 0。
+			// 之前的问题正是：先把 37 写进 _currentPage，才进 !_isShowing 分支，
+			// 于是新一轮一开始工具栏就显示 37（用户实测「没更新、还是上一次的值」）。
+			// 现在新放映先无条件归 1 并发 ShowBegin（UI 立即显示 1），
+			// 然后才读 COM；读不到就保持 1，读到有效值才覆盖。
+			bool isNewShow = !_isShowing;
+			if (isNewShow)
 			{
-				if (_isShowing && page != _currentPage && NextSlide != null)
-				{
-					NextSlide(this, EventArgs.Empty);
-				}
-				_currentPage = page;
-			}
-
-			if (!_isShowing)
-			{
-				// 新的一场放映：页码先归位到 1，再由本轮读到的真实页码覆盖。
-				//
-				// 之前是 _currentPage = page > 0 ? page : 1，看似已经处理了「读不到」，
-				// 但真正的问题在**上面的分支**：那里 `if (page > 0) { _currentPage = page; }`
-				// 在进入本分支前就已经把页码写成了「本轮读到的值」——
-				// 而本轮 COM 刚起来时读到的往往是**上一场残留的页码**（如 37），
-				// 于是新一轮一开始工具栏先显示 37，等 2~3 秒后读到真正的 1 才跳回去。
-				//
-				// 现在进入新一轮时无条件先归 1（page 是本轮实读值，读不到就是 0，
-				// 此时保持 1），读到真实页码再覆盖。
 				_currentPage = 1;
-				if (page > 0)
-				{
-					_currentPage = page;
-				}
 				_isShowing = true;
 				if (ShowBegin != null)
 				{
 					ShowBegin(this, EventArgs.Empty);
 				}
+			}
+
+			// 归 1 之后再去读 COM：读到有效值就覆盖，读不到就保持 1。
+			int page = GetCurrentShowPosition(_slideShowWindow);
+			if (page > 0)
+			{
+				// 新放映本轮不误发翻页事件（这不是用户翻页），但页码照样更新。
+				if (!isNewShow && page != _currentPage && NextSlide != null)
+				{
+					NextSlide(this, EventArgs.Empty);
+				}
+				_currentPage = page;
 			}
 		}
 

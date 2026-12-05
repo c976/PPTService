@@ -211,9 +211,11 @@ namespace PPTServiceUltra
 		{
 			try
 			{
-				string md5 = _md5;
-				if (string.IsNullOrEmpty(md5) && !string.IsNullOrWhiteSpace(pptFilePath) &&
-					File.Exists(pptFilePath))
+				// 必须用本场传入的文件路径算 MD5，不能用 _md5：
+				// _md5 是上一次 FindAlreadyAnalyzedFiles 留下的，换 PPT 时它指向
+				// 上一场文件 → 会清错缓存，本场仍残留上一场缩略图。
+				string md5 = string.Empty;
+				if (!string.IsNullOrWhiteSpace(pptFilePath) && File.Exists(pptFilePath))
 				{
 					md5 = Md5SecurityUtility.GetShaFromFile(pptFilePath);
 				}
@@ -221,6 +223,7 @@ namespace PPTServiceUltra
 				{
 					return;
 				}
+				_md5 = md5;
 				// 清掉「这一份文件已导出哪些页」的记录 → 本场会重新导出。
 				Dictionary<int, string> index;
 				if (PptMd5AndAnalyzedIndexDictionary.TryGetValue(md5, out index))
