@@ -67,14 +67,6 @@ namespace PPTServiceUltra
 		private object _cachedPresentation;
 		private IntPtr _cachedShowHwnd;
 
-		// 缓存匹配到的放映窗口对象。
-		//
-		// Office 的 SlideShowWindow.HWND 实测返回 0，所以 MatchSlideWindow 里的
-		// 「按 HWND 匹配」在 Office 下永远匹配不上，每轮都要把 SlideShowWindows
-		// 整个集合遍历一遍（每次 Item(i) + HWND 两次后期绑定调用）。
-		// 放映窗口在同一场放映内不会变，记住它即可省掉每轮的这笔开销。
-		private object _cachedShowWindow;
-
 		/// <summary>记下本轮绑定到的对象，供后续轮询与缩略图导出复用。</summary>
 		private void CacheBinding(IntPtr showHwnd, object app, object presentation)
 		{
@@ -91,7 +83,6 @@ namespace PPTServiceUltra
 			_cachedApp = null;
 			_cachedPresentation = null;
 			_cachedShowHwnd = IntPtr.Zero;
-			_cachedShowWindow = null;
 		}
 
 		protected override IntPtr FindShowWindow()
@@ -392,21 +383,12 @@ namespace PPTServiceUltra
 			object slides = null;
 			try
 			{
-				// 同一场放映内放映窗口不会变，优先复用缓存的窗口对象，
-				// 省掉每轮遍历 SlideShowWindows 集合的开销
-				// （Office 的 SlideShowWindow.HWND 返回 0，按 HWND 匹配永远不中，
-				//  每轮都得把集合整个走一遍）。
-				window = _cachedShowWindow;
+				window = MatchSlideWindow(app, expectedHwnd);
 				if (window == null)
 				{
-					window = MatchSlideWindow(app, expectedHwnd);
-					if (window == null)
-					{
-						// 匹配不上说明缓存已失效，下轮重新绑定。
-						ClearCache();
-						return false;
-					}
-					_cachedShowWindow = window;
+					// 匹配不上说明绑定已失效，下轮重新绑定。
+					ClearCache();
+					return false;
 				}
 				// 记下绑定到的放映窗口，供缩略图导出复用（不必重新绑定）。
 				CacheBinding(expectedHwnd, app, presentation);
