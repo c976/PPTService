@@ -51,6 +51,12 @@ namespace PPTServiceUltra
 		private readonly List<BoundApp> _apps = new List<BoundApp>();
 		private object _presentation;
 		private object _slideShowWindow;
+		// 本场放映的强类型 Slide 列表：供 ExportOneThumbnail 的兜底路径使用。
+		private readonly List<Slide> _slides = new List<Slide>();
+		// 本场放映是否已初始化过缩略图分析器。
+		// 本方法每轮轮询都会走到，反复调 InitPptAnalyzer 会重置
+		// 「已分析页」缓存字典，导致缩略图反复重导、面板只见占位图。
+		private bool _analyzerInitialized;
 		private bool _started;
 		private bool _isShowing;
 		private int _slidesCount = 1;
@@ -86,7 +92,10 @@ namespace PPTServiceUltra
 
 		public List<Slide> Slides
 		{
-			get { return new List<Slide>(); }
+			// 之前恒返回空列表 → ExportOneThumbnail 的兜底路径
+			//（后期绑定 Export 失败后改走强类型 Slide.Export）永远拿不到页对象，
+			// 缩略图导不出来。现在按 ROT 通道的 LoadSlides 同样方式填充。
+			get { return _slides; }
 		}
 
 		public PpSlideShowRangeType ShowRangeType
@@ -265,6 +274,27 @@ namespace PPTServiceUltra
 			if (presentation != null)
 			{
 				_presentation = presentation;
+				// 填充强类型 Slide 列表：缩略图导出失败时的兜底路径要用。
+				_slides.Clear();
+				_slides.AddRange(LoadSlides(presentation));
+			}
+
+			// 初始化缩略图分析器：设置缩略图保存目录并初始化「已分析页」字典。
+			// 与 ROT 通道的 BeginShow 保持一致 —— 之前只有 ROT 与 COM 通道调过，
+			// 本通道漏掉 → ThumbnailFilePath 为空 / 缓存字典是别的演示文稿的，
+			// ExportOneThumbnail 无处可写、导出的页也不被记录，
+			// 表现为「本通道缩略图出不来，ROT 正常」。
+			// 只在每场放映首次做一次：本方法每轮轮询都会走到，
+			// 反复调 InitPptAnalyzer 会重置「已分析页」缓存字典，
+			// 导致缩略图反复重导、面板只见占位图。
+			if (!_analyzerInitialized)
+			{
+				string beginFilePath = GetStringProperty(_presentation, "FullName");
+				if (!string.IsNullOrWhiteSpace(beginFilePath))
+				{
+					PptAnalyzer.InitPptAnalyzer(beginFilePath);
+					_analyzerInitialized = true;
+				}
 			}
 
 			IntPtr hwnd = ToIntPtr(GetProperty(window, "HWND"));
@@ -523,6 +553,49 @@ namespace PPTServiceUltra
 			return ToInt(GetProperty(slides, "Count"));
 		}
 
+		/// <summary>
+		/// 取出本场放映的强类型 Slide 列表。
+		///
+		/// 参照 ROT 通道的 LoadSlides：不依赖 as Slides 早期绑定，
+		/// 用 1 基索引逐个取 Item，再转成 Slide 供缩略图导出的兜底路径使用。
+		/// 转不动的项直接跳过（并释放中间 RCW）。
+		/// </summary>
+		private static List<Slide> LoadSlides(object presentation)
+		{
+			List<Slide> result = new List<Slide>();
+			object slides = GetProperty(presentation, "Slides");
+			if (slides == null)
+			{
+				return result;
+			}
+			try
+			{
+				int count = ToInt(GetProperty(slides, "Count"));
+				for (int index = 1; index <= count; index++)
+				{
+					object item = GetIndexedProperty(slides, "Item", index);
+					if (item == null)
+					{
+						continue;
+					}
+					Slide slide = item as Slide;
+					if (slide != null)
+					{
+						result.Add(slide);
+					}
+					else
+					{
+						SafeRelease(item);
+					}
+				}
+			}
+			catch
+			{
+				// 取不到就返回已取到的部分，不影响其它功能。
+			}
+			return result;
+		}
+
 		private static int GetCurrentShowPosition(object window)
 		{
 			object view = GetProperty(window, "View");
@@ -549,6 +622,8 @@ namespace PPTServiceUltra
 			}
 			_isShowing = false;
 			_hwnd = IntPtr.Zero;
+			// 这一场结束了：下一场要按新的演示文稿重新初始化缩略图分析器。
+			_analyzerInitialized = false;
 			ProcessHelper.ClearCurrentShowProcessPath();
 			if (ShowEnd != null)
 			{

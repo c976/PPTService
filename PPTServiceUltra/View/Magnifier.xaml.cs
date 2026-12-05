@@ -121,31 +121,6 @@ namespace PPTServiceUltra
 			return new Rectangle(x, y, width, height);
 		}
 
-		/// <summary>
-		/// 取虚拟桌面在 **WPF 的 DIP 坐标系**里的矩形（用于设置窗口位置与尺寸）。
-		///
-		/// SystemParameters.VirtualScreen* 是 WPF 自己用的 DIP 值，
-		/// 与 Window.Left/Top/Width/Height 完全同一套单位 —— 两者直接赋值即可。
-		///
-		/// 上一版这里错在：窗口尺寸用「物理像素 ÷ TransformToDevice」算比例，
-		/// 而 TransformToDevice 在 Loaded 时常常还拿不到（返回 1.0），
-		/// 其兜底 GetFallbackScale 又是「位图像素数 ÷ 截图矩形宽」——
-		/// 位图本来就是按那个矩形截的，比值恒等于 1，等于没有兜底。
-		/// 结果 125% 下比例恒为 1：窗口按 1920 DIP 铺开（物理 2400），
-		/// 内容被拉伸 125%、超出屏幕边界。
-		///
-		/// 现在改为直接用 DIP 值：窗口物理尺寸 = DIP × WPF 的换算系数，
-		/// 与截图区域（物理）一一对应，必然铺满且不放大。
-		/// </summary>
-		private Rectangle GetWindowDipBounds()
-		{
-			return new Rectangle(
-				(int)SystemParameters.VirtualScreenLeft,
-				(int)SystemParameters.VirtualScreenTop,
-				(int)SystemParameters.VirtualScreenWidth,
-				(int)SystemParameters.VirtualScreenHeight);
-		}
-
 		private void InitializeMagnifierWindow()
 		{
 			Rectangle snapshotBounds = GetSnapshotBounds();
@@ -161,26 +136,56 @@ namespace PPTServiceUltra
 		private void SetWindowRect()
 		{
 			WindowStartupLocation = WindowStartupLocation.Manual;
-			// 窗口位置与尺寸一律用 **DIP**（SystemParameters.VirtualScreen*），
-			// 与 Window.Left/Top/Width/Height 同一套单位，直接赋值即可。
+			// 截图矩形（GetSystemMetrics）与窗口尺寸单位不同：
+			// 截图是**物理像素**，而 Window.Left/Top/Width/Height 是 **DIP**，
+			// 必须除以 DPI 比例才能对上。
 			//
-			// 截图用的是当前进程坐标空间里的矩形（GetSystemMetrics），
-			// 两者在「进程 DPI 感知」时相差一个换算系数，在「不感知」时相等——
-			// 但这不影响正确性：位图用 Stretch=Fill 铺满窗口，
-			// 只要窗口覆盖的**物理区域**与截图区域一致就不会有黑边或拉伸。
+			// 比例用 ScreenHelper.DpiFactor（= SystemParameters.DpiX / 96），
+			// 与 WindowStateHelper.UpdateWindowRect 完全同一口径 —— 那是本项目
+			// 已经在用、且验证过的物理→DIP 换算路径（批注层跟随 PPT 放映窗口
+			// 就靠它，位置一直是对的）。
 			//
-			// 上一版按「物理像素 ÷ TransformToDevice」换算，而 Loaded 时
-			// TransformToDevice 常取不到（1.0），兜底又恒等于 1，
-			// 于是 125% 下窗口按物理像素当 DIP 铺开（1920 DIP = 2400 物理），
-			// 内容被拉伸 125%、超出屏幕边界。改为直接用 DIP 值后，
-			// 窗口物理尺寸由 WPF 自己换算，与截图区域严丝合缝。
-			Rectangle dipBounds = GetWindowDipBounds();
-			Left = dipBounds.Left;
-			Top = dipBounds.Top;
-			Width = dipBounds.Width;
-			Height = dipBounds.Height;
+			// 前两版为什么都不对：
+			//   - 用 TransformToDevice：Loaded 时 PresentationSource 还没建好，
+			//     恒返回 1.0 → 125% 下窗口按物理像素当 DIP 用（1920 DIP = 2400 物理），
+			//     内容被拉伸 125%、超出屏幕边界；
+			//   - 其兜底 GetFallbackScale 是「位图像素数 ÷ 截图矩形宽」，
+			//     位图本来就是按那个矩形截的，比值恒为 1，等于没有兜底。
+			//   - 改用 SystemParameters.VirtualScreen*：那是 WPF 内部按
+			//     **系统 DPI** 换算的 DIP 值，在多屏 DPI 不一致时会与实际不符；
+			//     单屏下虽然对，但与项目既有口径不一致，容易再被改坏。
+			Rectangle snapshotBounds = GetSnapshotBounds();
+			double dpiFactor = GetDpiFactor();
+			Left = snapshotBounds.Left / dpiFactor;
+			Top = snapshotBounds.Top / dpiFactor;
+			Width = snapshotBounds.Width / dpiFactor;
+			Height = snapshotBounds.Height / dpiFactor;
 			AdjustButtonBorderMargin();
 			AdjustMagnifierBorder();
+		}
+
+		/// <summary>
+		/// 物理像素 → DIP 的换算比例。
+		///
+		/// 优先用 ScreenHelper.DpiFactor（= SystemParameters.DpiX / 96），
+		/// 与 WindowStateHelper.UpdateWindowRect 同一口径。
+		/// 取不到（异常/为 0）时退回 1.0。
+		/// </summary>
+		private double GetDpiFactor()
+		{
+			try
+			{
+				double factor = ScreenHelper.DpiFactor;
+				if (factor > 0.0)
+				{
+					return factor;
+				}
+			}
+			catch
+			{
+				// 取不到时按 1:1 处理。
+			}
+			return 1.0;
 		}
 
 		/// <summary>

@@ -73,6 +73,11 @@ namespace PPTServiceUltra
 		// 等 2~3 秒 COM 通了才跳回真实页码。基类靠这个字段判断「本轮读到了没有」。
 		private int _pageThisRound;
 
+		// 本场放映是否已初始化过缩略图分析器。
+		// 每轮轮询都会重绑 COM，若每轮都调 InitPptAnalyzer 会反复重置
+		// 「已分析页」缓存字典，导致缩略图反复重导、面板只见占位图。
+		private bool _analyzerInitialized;
+
 		/// <summary>记下本轮绑定到的对象，供后续轮询与缩略图导出复用。</summary>
 		private void CacheBinding(IntPtr showHwnd, object app, object presentation)
 		{
@@ -89,6 +94,9 @@ namespace PPTServiceUltra
 			_cachedApp = null;
 			_cachedPresentation = null;
 			_cachedShowHwnd = IntPtr.Zero;
+			// 放映窗口失效 = 这一场结束了：下一场要按新的演示文稿重新初始化
+			// 缩略图分析器，否则会沿用上一场的缓存目录与页索引。
+			_analyzerInitialized = false;
 		}
 
 		protected override IntPtr FindShowWindow()
@@ -361,6 +369,26 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
+		/// 本场放映的演示文稿路径。
+		/// 基类原本返回空串 → 缩略图目录、分享用的文件名都拿不到。
+		/// </summary>
+		public override string PptFilePath
+		{
+			get
+			{
+				try
+				{
+					string full = GetStringProperty(_cachedPresentation, "FullName");
+					return string.IsNullOrWhiteSpace(full) ? string.Empty : full;
+				}
+				catch
+				{
+					return string.Empty;
+				}
+			}
+		}
+
+		/// <summary>
 		/// 取本轮放映的当前页码。
 		///
 		/// 用 _pageThisRound（本轮 COM 实读值）而不是 _currentPage：
@@ -371,6 +399,45 @@ namespace PPTServiceUltra
 		{
 			page = _pageThisRound;
 			return page > 0;
+		}
+
+		/// <summary>
+		/// 取出本场放映的强类型 Slide 列表。
+		///
+		/// 参照 ROT 通道的 LoadSlides：不依赖 as Slides 早期绑定，
+		/// 用 1 基索引逐个取 Item，再转成 Slide 供缩略图导出的兜底路径使用。
+		/// 转不动的项直接跳过。
+		/// </summary>
+		private static List<Slide> LoadSlides(object presentation)
+		{
+			List<Slide> result = new List<Slide>();
+			object slides = GetProperty(presentation, "Slides");
+			if (slides == null)
+			{
+				return result;
+			}
+			try
+			{
+				int count = ToInt(GetProperty(slides, "Count"));
+				for (int index = 1; index <= count; index++)
+				{
+					object item = GetIndexedProperty(slides, "Item", index);
+					if (item == null)
+					{
+						continue;
+					}
+					Slide slide = item as Slide;
+					if (slide != null)
+					{
+						result.Add(slide);
+					}
+				}
+			}
+			catch
+			{
+				// 取不到就返回已取到的部分，不影响其它功能。
+			}
+			return result;
 		}
 
 		private bool TryReadSlideInfoFromCom(IntPtr expectedHwnd, out int page, out int total)
@@ -429,6 +496,25 @@ namespace PPTServiceUltra
 				{
 					slides = GetProperty(windowPresentation, "Slides");
 					total = ToInt(GetProperty(slides, "Count"));
+					// 填充强类型 Slide 列表：缩略图导出失败时的兜底路径要用
+					// （基类的 Slides 之前一直是空列表，兜底路径永远走不通）。
+					_slides.Clear();
+					_slides.AddRange(LoadSlides(windowPresentation));
+					// 初始化缩略图分析器：设置缩略图保存目录并初始化「已分析页」字典。
+					// 与 ROT 通道的 BeginShow 保持一致 —— 之前只有 ROT 与 COM 通道调过，
+					// 本通道漏掉 → ThumbnailFilePath 为空 / 缓存字典是别的演示文稿的，
+					// ExportOneThumbnail 无处可写、导出的页也不被记录，
+					// 表现为「本通道缩略图出不来，ROT 正常」。
+					// 只在首次绑定时做一次：每轮轮询都调会反复重置缓存字典。
+					if (!_analyzerInitialized)
+					{
+						string filePath = GetStringProperty(windowPresentation, "FullName");
+						if (!string.IsNullOrWhiteSpace(filePath))
+						{
+							PptAnalyzer.InitPptAnalyzer(filePath);
+							_analyzerInitialized = true;
+						}
+					}
 				}
 				if (total <= 0 && presentation != null)
 				{

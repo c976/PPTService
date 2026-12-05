@@ -84,7 +84,11 @@ namespace PPTServiceUltra
 			get { return _slidesCount; }
 		}
 
-		public string PptFilePath
+		/// <summary>
+		/// 本场放映的演示文稿路径（基类默认拿不到，返回空串）。
+		/// 派生类可覆写：缩略图目录、分享文件名等都要用它。
+		/// </summary>
+		public virtual string PptFilePath
 		{
 			get { return string.Empty; }
 		}
