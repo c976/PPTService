@@ -96,7 +96,7 @@ namespace PPTServiceUltra
 		/// <summary>
 		/// 取虚拟桌面的**真实物理像素**矩形（用于 BitBlt 截图）。
 		///
-		/// 关键（诊断日志 [MagnifierDiag] 证实）：本进程是 **DPI 不感知**的
+		/// 关键：本进程是 **DPI 不感知**的
 		/// （app.manifest 的 dpiAware 是原有逻辑，不能改），此时：
 		///   - GetSystemMetrics(SM_CXSCREEN) 返回被系统**虚拟化**的值：
 		///     1920x1080 @125% 只报 1536x864；
@@ -110,12 +110,6 @@ namespace PPTServiceUltra
 		/// 原点仍用 GetSystemMetrics（单显示器下恒为 0,0；该 API 报的虚拟桌面
 		/// 原点在 DPI 不感知时是逻辑值，但单屏场景无偏移，不影响）。
 		/// </summary>
-		// 最近一次取到的物理分辨率候选值，仅用于诊断日志对比各 API 是否一致。
-		private int _snapshotDevCapWidth;
-		private int _snapshotDevCapHeight;
-		private int _snapshotMetricWidth;
-		private int _snapshotMetricHeight;
-
 		private Rectangle GetSnapshotBounds()
 		{
 			// 候选 A：GetDeviceCaps —— 真实物理像素，不受 DPI 虚拟化影响。
@@ -140,11 +134,6 @@ namespace PPTServiceUltra
 			int y = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmYVirtualScreen);
 			int metricWidth = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmCXVirtualScreen);
 			int metricHeight = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmCYVirtualScreen);
-
-			_snapshotDevCapWidth = devCapWidth;
-			_snapshotDevCapHeight = devCapHeight;
-			_snapshotMetricWidth = metricWidth;
-			_snapshotMetricHeight = metricHeight;
 
 			// 【分分辨率处理，两地都有实机验证，别再统一口径】
 			//
@@ -236,75 +225,6 @@ namespace PPTServiceUltra
 			Height = dipBounds.Height;
 			AdjustButtonBorderMargin();
 			AdjustMagnifierBorder();
-			LogMagnifierDiagnostics(GetSnapshotBounds(), dipBounds);
-		}
-
-		/// <summary>
-		/// 输出放大镜的缩放诊断信息。
-		///
-		/// 缩放问题反复出现，最需要的是**实际数值**而不是推理：
-		/// 这里把截图矩形、DPI 比例、位图像素数、窗口尺寸、以及
-		/// 「位图像素数 ÷ 窗口 DIP」的比值全部打出来，
-		/// 一眼就能看出是比例算错还是坐标空间用错。
-		///
-		/// 判定方法：
-		///   - 正常（1:1 无拉伸）：像素宽 ÷ 窗口 DIP 宽 ≈ 1.25（125% 屏），
-		///     且「位图像素宽 == 窗口 DIP 宽 × 比例」；
-		///   - 若「像素宽 ÷ 窗口 DIP 宽」≈ 1.0，说明窗口按物理像素当 DIP 用了
-		///     （就是 125% 被放大 125% 的那种情况）。
-		/// </summary>
-		private void LogMagnifierDiagnostics(Rectangle snapshotBounds, Rectangle dipBounds)
-		{
-			try
-			{
-				BitmapSource source = RootCanvasBackgroundImage.ImageSource as BitmapSource;
-				int pixelWidth = source != null ? source.PixelWidth : 0;
-				int pixelHeight = source != null ? source.PixelHeight : 0;
-				double dpiFactor = GetDpiFactor();
-				string message = string.Format(
-					"Magnifier: is4K={0} snapshot={1}x{2} devCap={3}x{4} getSysMetrics={5}x{6} " +
-					"dpiFactor={7:F4} dpiX={8} bitmap={9}x{10} windowDip={11:F1}x{12:F1} " +
-					"pixelPerDip=({13:F4},{14:F4})",
-					IsFourKDisplay(),
-					snapshotBounds.Width, snapshotBounds.Height,
-					_snapshotDevCapWidth, _snapshotDevCapHeight,
-					_snapshotMetricWidth, _snapshotMetricHeight,
-					dpiFactor, ScreenHelper.DpiX,
-					pixelWidth, pixelHeight, dipBounds.Width, dipBounds.Height,
-					dipBounds.Width > 0.0 ? pixelWidth / dipBounds.Width : 0.0,
-					dipBounds.Height > 0.0 ? pixelHeight / dipBounds.Height : 0.0);
-				// WriteDebug 是空实现（不落盘），诊断数值必须真正写进文件才能拿到，
-				// 所以用 WriteError 通道落盘，并用 [MagnifierDiag] 前缀与其它错误区分。
-				Log.WriteError("[MagnifierDiag] " + message);
-			}
-			catch (Exception ex)
-			{
-				Log.WriteError("Magnifier diagnostics failed: " + ex.Message);
-			}
-		}
-
-		/// <summary>
-		/// 物理像素 → DIP 的换算比例。
-		///
-		/// 优先用 ScreenHelper.DpiFactor（= SystemParameters.DpiX / 96），
-		/// 与 WindowStateHelper.UpdateWindowRect 同一口径。
-		/// 取不到（异常/为 0）时退回 1.0。
-		/// </summary>
-		private double GetDpiFactor()
-		{
-			try
-			{
-				double factor = ScreenHelper.DpiFactor;
-				if (factor > 0.0)
-				{
-					return factor;
-				}
-			}
-			catch
-			{
-				// 取不到时按 1:1 处理。
-			}
-			return 1.0;
 		}
 
 		/// <summary>
