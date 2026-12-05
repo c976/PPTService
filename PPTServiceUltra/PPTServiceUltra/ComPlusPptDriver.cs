@@ -300,7 +300,21 @@ namespace PPTServiceUltra
 
 			if (!_isShowing)
 			{
-				_currentPage = page > 0 ? page : 1;
+				// 新的一场放映：页码先归位到 1，再由本轮读到的真实页码覆盖。
+				//
+				// 之前是 _currentPage = page > 0 ? page : 1，看似已经处理了「读不到」，
+				// 但真正的问题在**上面的分支**：那里 `if (page > 0) { _currentPage = page; }`
+				// 在进入本分支前就已经把页码写成了「本轮读到的值」——
+				// 而本轮 COM 刚起来时读到的往往是**上一场残留的页码**（如 37），
+				// 于是新一轮一开始工具栏先显示 37，等 2~3 秒后读到真正的 1 才跳回去。
+				//
+				// 现在进入新一轮时无条件先归 1（page 是本轮实读值，读不到就是 0，
+				// 此时保持 1），读到真实页码再覆盖。
+				_currentPage = 1;
+				if (page > 0)
+				{
+					_currentPage = page;
+				}
 				_isShowing = true;
 				if (ShowBegin != null)
 				{

@@ -232,10 +232,32 @@ namespace PPTServiceUltra
 				// 已在放映中：FindShowWindow 已经刷过页码，不必再走下面的初始化。
 				return;
 			}
+			// 新的一场放映：页码先归位到 1，再由本轮读到的真实页码覆盖。
+			// 之前这里直接 _currentPage = 1，但 FindShowWindow() 在上面已经把本轮
+			// COM 读到的页码写进 _currentPage（ApplyComSlideInfo），这里再归 1
+			// 会把刚读到的真实页码覆盖掉；而读到 0 时又保留上一场的旧值
+			// （上一场停在第 37 页 → 新一轮先显示 37，等 2~3 秒 COM 通了才跳回 1）。
+			// 现在统一：先归 1，再取本轮读到的页码，读到就覆盖。
 			_currentPage = 1;
+			int beginPage = 0;
+			if (TryGetCurrentPage(out beginPage) && beginPage > 0)
+			{
+				_currentPage = beginPage;
+			}
 			ProcessHelper.UpdatePptVersionFromSlideShowProcess();
 			_isShowing = true;
 			ShowBegin?.Invoke(this, EventArgs.Empty);
+		}
+
+		/// <summary>
+		/// 取本轮放映的当前页码；取不到时返回 false（由调用方决定占位值）。
+		/// 默认实现没有 COM 通道可问，返回 false；
+		/// WinEvent 通道覆写它，从自己缓存的放映窗口对象里读。
+		/// </summary>
+		protected virtual bool TryGetCurrentPage(out int page)
+		{
+			page = 0;
+			return false;
 		}
 
 		protected void RaiseShowEndIfNeeded()

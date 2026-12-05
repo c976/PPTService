@@ -73,7 +73,7 @@ namespace PPTServiceUltra
 		private void CenterRootGridAndButton()
 		{
 			// 用窗口自身的 DIP 尺寸居中（Canvas 坐标是 DIP）。
-			// 不能用 GetPresentationScreenBounds()：它返回的是**物理像素**，
+			// 不能用截图矩形：它是物理像素（进程 DPI 感知时），
 			// 125% 缩放下会把取景框推到偏右下的位置。
 			double windowWidth = ActualWidth > 0.0 ? ActualWidth : Width;
 			double windowHeight = ActualHeight > 0.0 ? ActualHeight : Height;
@@ -94,26 +94,19 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
-		/// 取 PPT 放映窗口所在显示器的物理矩形（物理像素）。
+		/// 取虚拟桌面在**当前进程坐标空间**里的矩形（用于 BitBlt 截图）。
 		///
-		/// 用户实测：同一台机器 Win10 4K 100% 无黑边、Win11 有黑边，且问题只在
-		/// 多屏虚拟桌面/多显示器 DPI 不一致时出现。
-		/// 放映本来就是整屏，直接按放映窗口所在这一块屏幕截图并铺屏，
-		/// 而不是用 SystemInformation.VirtualScreen 把所有显示器的虚拟桌面拼起来。
+		/// 用 Win32 的 GetSystemMetrics 取虚拟桌面尺寸。关键点：这个 API 返回的
+		/// 数值与本进程 BitBlt 所用的坐标空间是**同一套**：
+		///   - 进程 DPI 感知时，它返回物理像素，BitBlt 也按物理像素；
+		///   - 进程 DPI 不感知时，它返回被系统虚拟化过的逻辑值，
+		///     BitBlt 同样按虚拟化坐标解释。
+		/// 所以两种情况下都能一次截准整块桌面，不会截到屏幕外产生黑边。
 		///
-		/// 坐标系说明（125% 缩放下会踩的坑）：
-		///   - ScreenHelper 用的 SystemInformation.VirtualScreen / Screen.Bounds 在
-		///     DPI 虚拟化下会报虚胖值（4K 100% 时报 4800×2700 = 3840×1.25），
-		///     用它做 BitBlt 会抓到真实屏幕之外 → 全黑 → 位图右下黑边。
-		///   - 而 WPF 的 SystemParameters.VirtualScreen* 是 DIP 值（125% 下 1920 物理
-		///     报 1536 DIP）。把它直接当物理像素传给 BitBlt，只会截到屏幕左上角一部分；
-		///     同时又把它当窗口尺寸（DIP），窗口就变成 1920×1350 物理像素 → 超出屏幕。
-		///
-		/// 所以这里统一用 Win32 的 GetSystemMetrics 取**物理像素**
-		/// （进程 DPI 感知时该值就是真实像素，实测 1920×1080 @125% 仍报 1920），
-		/// 窗口尺寸则由 SetWindowRect 按 TransformToDevice 换算回 DIP。
+		/// （注意：app.manifest 里的 &lt;dpiAware&gt; 整段是注释掉的，
+		///  实际生效的是 WPF 自身的 DPI 处理，不能想当然按「物理像素」用。）
 		/// </summary>
-		private Rectangle GetPresentationScreenBounds()
+		private Rectangle GetSnapshotBounds()
 		{
 			int x = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmXVirtualScreen);
 			int y = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmYVirtualScreen);
@@ -121,17 +114,42 @@ namespace PPTServiceUltra
 			int height = WindowsApi.GetSystemMetrics(WindowsApi.ScreenMetrics.SmCYVirtualScreen);
 			if (width <= 0 || height <= 0)
 			{
-				// 兜底：用主屏尺寸（也是物理像素）。
+				// 兜底：用主屏尺寸（同样是当前进程坐标空间的值）。
 				System.Drawing.Size size = System.Windows.Forms.SystemInformation.PrimaryMonitorSize;
 				return new Rectangle(0, 0, size.Width, size.Height);
 			}
 			return new Rectangle(x, y, width, height);
 		}
 
+		/// <summary>
+		/// 取虚拟桌面在 **WPF 的 DIP 坐标系**里的矩形（用于设置窗口位置与尺寸）。
+		///
+		/// SystemParameters.VirtualScreen* 是 WPF 自己用的 DIP 值，
+		/// 与 Window.Left/Top/Width/Height 完全同一套单位 —— 两者直接赋值即可。
+		///
+		/// 上一版这里错在：窗口尺寸用「物理像素 ÷ TransformToDevice」算比例，
+		/// 而 TransformToDevice 在 Loaded 时常常还拿不到（返回 1.0），
+		/// 其兜底 GetFallbackScale 又是「位图像素数 ÷ 截图矩形宽」——
+		/// 位图本来就是按那个矩形截的，比值恒等于 1，等于没有兜底。
+		/// 结果 125% 下比例恒为 1：窗口按 1920 DIP 铺开（物理 2400），
+		/// 内容被拉伸 125%、超出屏幕边界。
+		///
+		/// 现在改为直接用 DIP 值：窗口物理尺寸 = DIP × WPF 的换算系数，
+		/// 与截图区域（物理）一一对应，必然铺满且不放大。
+		/// </summary>
+		private Rectangle GetWindowDipBounds()
+		{
+			return new Rectangle(
+				(int)SystemParameters.VirtualScreenLeft,
+				(int)SystemParameters.VirtualScreenTop,
+				(int)SystemParameters.VirtualScreenWidth,
+				(int)SystemParameters.VirtualScreenHeight);
+		}
+
 		private void InitializeMagnifierWindow()
 		{
-			Rectangle screenBounds = GetPresentationScreenBounds();
-			RootCanvasBackgroundImage.ImageSource = Snapshot.Take(screenBounds);
+			Rectangle snapshotBounds = GetSnapshotBounds();
+			RootCanvasBackgroundImage.ImageSource = Snapshot.Take(snapshotBounds);
 			MagnifierImage.ImageSource = RootCanvasBackgroundImage.ImageSource;
 			SetWindowRect();
 			// Loaded 里设置截图源之前算过一次 Viewbox（那时只能回退到 DpiFactor）。
@@ -139,99 +157,38 @@ namespace PPTServiceUltra
 			UpdateMagnifierImageViewBox();
 		}
 
-		/// <summary>
-		/// 窗口 DIP 与物理像素的实际换算比例。用 WPF 运行时的 TransformToDevice，
-		/// 而不是反射 SystemParameters.DpiX（后者在 4K 100% 缩放下曾得到 120，比实际高 25%，
-		/// 导致窗口只有屏幕 80%、右下黑边）。拿不到 PresentationSource 时按 1:1 处理。
-		/// </summary>
-		private double GetDeviceScaleX()
-		{
-			PresentationSource source = PresentationSource.FromVisual(this);
-			if (source != null && source.CompositionTarget != null)
-			{
-				double scale = source.CompositionTarget.TransformToDevice.M11;
-				if (scale > 0.0)
-				{
-					return scale;
-				}
-			}
-			return 1.0;
-		}
-
-		/// <summary>
-		/// 缩放比例的兜底：用已截到的位图像素数 ÷ 屏幕物理像素数 反推。
-		///
-		/// 场景：Loaded 阶段窗口刚创建，PresentationSource 可能还没建立，
-		/// GetDeviceScaleX() 会返回 1.0 —— 那 125% 下窗口就会按 DIP 直接用物理像素尺寸，
-		/// 超出屏幕边界。此时位图已经截好（像素数 = 物理宽度），据此反推最准确。
-		/// </summary>
-		private double GetFallbackScaleX(Rectangle physicalBounds)
-		{
-			BitmapSource source = RootCanvasBackgroundImage.ImageSource as BitmapSource;
-			if (source != null && source.PixelWidth > 0 && physicalBounds.Width > 0)
-			{
-				return (double)source.PixelWidth / physicalBounds.Width;
-			}
-			return 1.0;
-		}
-
-		private double GetFallbackScaleY(Rectangle physicalBounds)
-		{
-			BitmapSource source = RootCanvasBackgroundImage.ImageSource as BitmapSource;
-			if (source != null && source.PixelHeight > 0 && physicalBounds.Height > 0)
-			{
-				return (double)source.PixelHeight / physicalBounds.Height;
-			}
-			return 1.0;
-		}
-
-		private double GetDeviceScaleY()
-		{
-			PresentationSource source = PresentationSource.FromVisual(this);
-			if (source != null && source.CompositionTarget != null)
-			{
-				double scale = source.CompositionTarget.TransformToDevice.M22;
-				if (scale > 0.0)
-				{
-					return scale;
-				}
-			}
-			return 1.0;
-		}
 
 		private void SetWindowRect()
 		{
 			WindowStartupLocation = WindowStartupLocation.Manual;
-			// 截图用的是**物理像素**矩形（GetSystemMetrics），而窗口的
-			// Left/Top/Width/Height 是 **DIP**。两者必须显式换算，否则：
-			//   125% 缩放下 1920×1080 物理 → 窗口 Width=1920 DIP = 2400 物理 → 超出屏幕边界，
-			//   同时 BitBlt 只截到 1920×1080 物理（正确），但拉伸铺到 2400×1350 → 内容被放大 125%。
-			// 这正是用户实测的「PPT 放映页面缩放变大、内容超出屏幕边界」。
+			// 窗口位置与尺寸一律用 **DIP**（SystemParameters.VirtualScreen*），
+			// 与 Window.Left/Top/Width/Height 同一套单位，直接赋值即可。
 			//
-			// 换算系数用 WPF 运行时的 TransformToDevice（真实 DPI 比例），
-			// 不用反射 SystemParameters.DpiX —— 后者在 4K 100% 下曾得到 120
-			// （实际应为 96），会把 3840 错缩成 3072。
-			Rectangle screenBounds = GetPresentationScreenBounds();
-			double scaleX = GetDeviceScaleX();
-			double scaleY = GetDeviceScaleY();
-			if (scaleX <= 1.0 && scaleY <= 1.0)
-			{
-				// 还没拿到 PresentationSource：用位图实际像素数反推比例。
-				scaleX = GetFallbackScaleX(screenBounds);
-				scaleY = GetFallbackScaleY(screenBounds);
-			}
-			Left = screenBounds.Left / scaleX;
-			Top = screenBounds.Top / scaleY;
-			Width = screenBounds.Width / scaleX;
-			Height = screenBounds.Height / scaleY;
+			// 截图用的是当前进程坐标空间里的矩形（GetSystemMetrics），
+			// 两者在「进程 DPI 感知」时相差一个换算系数，在「不感知」时相等——
+			// 但这不影响正确性：位图用 Stretch=Fill 铺满窗口，
+			// 只要窗口覆盖的**物理区域**与截图区域一致就不会有黑边或拉伸。
+			//
+			// 上一版按「物理像素 ÷ TransformToDevice」换算，而 Loaded 时
+			// TransformToDevice 常取不到（1.0），兜底又恒等于 1，
+			// 于是 125% 下窗口按物理像素当 DIP 铺开（1920 DIP = 2400 物理），
+			// 内容被拉伸 125%、超出屏幕边界。改为直接用 DIP 值后，
+			// 窗口物理尺寸由 WPF 自己换算，与截图区域严丝合缝。
+			Rectangle dipBounds = GetWindowDipBounds();
+			Left = dipBounds.Left;
+			Top = dipBounds.Top;
+			Width = dipBounds.Width;
+			Height = dipBounds.Height;
 			AdjustButtonBorderMargin();
 			AdjustMagnifierBorder();
 		}
 
 		/// <summary>
-		/// 截图像素 → 窗口 DIP 的换算比例。截图源与窗口都用 SystemParameters 虚拟屏 DIP，
-		/// 但在 DPI 虚拟化设备上 Snapshot 位图像素仍可能 ≥ 窗口 DIP；用实际像素/实际 DIP 比值，
-		/// 与窗口尺寸保持同一坐标系，避免反射 DpiFactor 不一致时取景框定位偏移。
+		/// 截图像素 → 窗口 DIP 的换算比例。用**实际**位图像素数 ÷ **实际**窗口 DIP 尺寸。
+		///
+		/// 这个比值与截图/窗口各自用哪套坐标无关：位图是按快照矩形截的，
+		/// 窗口按 DIP 铺开，二者物理区域一一对应，比值即「每个 DIP 对应多少物理像素」。
+		/// 取景框（Viewbox）用它把窗口 DIP 坐标换算成位图像素坐标。
 		/// </summary>
 		private double GetSnapshotScaleX()
 		{

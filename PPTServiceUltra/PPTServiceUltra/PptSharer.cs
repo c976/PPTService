@@ -152,6 +152,10 @@ namespace PPTServiceUltra
 				string title = Path.GetFileName(pptFilePath);
 				double scale = PptAnalyzer.ThumbnailRate;
 				CancellationToken token = CancellationTokenSource.Token;
+				// 上传前就启用现代 TLS：ServicePointManager 是**进程级**设置，
+				// 主程序与 NetShared 插件同进程，这里设了插件的上传也一并受益，
+				// 避免「上传用一套协议、下载用另一套」的错配。
+				EnsureModernTls();
 				Action<double> progressChanged = (double progress) =>
 				{
 					LoadingScreen<LoadingView>.Current.UsingLoadingThread((LoadingView loadingView) =>
@@ -179,6 +183,35 @@ namespace PPTServiceUltra
 			}
 		}
 
+		/// <summary>
+		/// 显式启用现代 TLS 协议版本。
+		///
+		/// .NET Framework 4.x 的默认安全协议里没有 TLS 1.2，
+		/// 对接要求 TLS 1.2+ 的服务器时，老的 WebClient 会直接抛
+		/// 「请求被中止: 未能创建 SSL/TLS 安全通道」。
+		/// （上传走 NetShared 插件、下载走这里的 WebClient，
+		///  两边协议栈不一致，就会出现「上传成功但下载失败」。）
+		///
+		/// 这里用 |= 累加而不是直接赋值，保留系统已有的其它协议。
+		/// TLS 1.3 只在 .NET Framework 4.8 起支持，低版本枚举里没有，
+		/// 故按数值 12288 追加（SecurityProtocolType.Tls13 = 12288）。
+		/// </summary>
+		private static void EnsureModernTls()
+		{
+			try
+			{
+				const SecurityProtocolType tls13 = (SecurityProtocolType)12288;
+				ServicePointManager.SecurityProtocol |=
+					SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | tls13;
+			}
+			catch (Exception ex)
+			{
+				// 协议设置失败不致命：让后面的下载按默认行为走，
+				// 真失败时已有 try/catch 记录与提示。
+				Log.WriteError("Enable modern TLS failed: " + ex);
+			}
+		}
+
 		private static void AfterShareSuccessfullyDo(string pptFilePath, string url)
 		{
 			string qrFilePath = Path.Combine(AppPath.TemPath(), Guid.NewGuid().ToString() + ".png");
@@ -186,6 +219,13 @@ namespace PPTServiceUltra
 			{
 				// 下载二维码 PNG：失败要单独报，不能让它冒到外层 catch-all
 				// 变成「网络开小差」（此时上传其实已经成功了）。
+				//
+				// SSL/TLS：.NET Framework 4.x 默认协商不出 TLS 1.2，
+				// 服务器要求 TLS 1.2+ 时会抛「未能创建 SSL/TLS 安全通道」。
+				// 上传（NetShared 插件）能成功而这里失败，正是因为插件里
+				// 走的是 HttpClient/新协议栈，而这里用的是老 WebClient。
+				// 显式启用 TLS 1.2/1.3 后两者协议一致。
+				EnsureModernTls();
 				try
 				{
 					using (WebClient client = new WebClient())

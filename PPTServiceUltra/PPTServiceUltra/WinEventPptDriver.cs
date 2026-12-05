@@ -67,6 +67,12 @@ namespace PPTServiceUltra
 		private object _cachedPresentation;
 		private IntPtr _cachedShowHwnd;
 
+		// 本轮 COM 实读到的页码（读不到就是 0）。
+		// 与 _currentPage 分开：_currentPage 在读取失败时会保留上一场的旧页码，
+		// 新一轮放映若直接用它，工具栏会先显示上一场的页码（如 37），
+		// 等 2~3 秒 COM 通了才跳回真实页码。基类靠这个字段判断「本轮读到了没有」。
+		private int _pageThisRound;
+
 		/// <summary>记下本轮绑定到的对象，供后续轮询与缩略图导出复用。</summary>
 		private void CacheBinding(IntPtr showHwnd, object app, object presentation)
 		{
@@ -354,10 +360,25 @@ namespace PPTServiceUltra
 			return foregroundPid != 0 && foregroundPid == showPid;
 		}
 
+		/// <summary>
+		/// 取本轮放映的当前页码。
+		///
+		/// 用 _pageThisRound（本轮 COM 实读值）而不是 _currentPage：
+		/// 后者在读取失败时会保留上一场的旧页码，正是「新一轮先显示上一场页码」的来源。
+		/// 读不到时返回 false，由基类保持占位值 1。
+		/// </summary>
+		protected override bool TryGetCurrentPage(out int page)
+		{
+			page = _pageThisRound;
+			return page > 0;
+		}
+
 		private bool TryReadSlideInfoFromCom(IntPtr expectedHwnd, out int page, out int total)
 		{
 			page = 0;
 			total = 0;
+			// 本轮实读值：读不到就是 0，供基类判断「这一轮有没有读到页码」。
+			_pageThisRound = 0;
 			object app = null;
 			object presentation = null;
 			// 优先复用缓存的 Application：Marshal.GetActiveObject 在 Office 下要遍历 ROT
@@ -399,6 +420,7 @@ namespace PPTServiceUltra
 				{
 					page = ToInt(GetProperty(view, "CurrentShowPosition"));
 				}
+				_pageThisRound = page;
 				// 总页数：优先用放映窗口自己的 Presentation（空壳 Application 拿不到），
 				// 退而用绑定的 Application 的 ActivePresentation，
 				// 再退而用窗口的 Presentation 的 Slides。

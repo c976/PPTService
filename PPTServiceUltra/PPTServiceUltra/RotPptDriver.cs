@@ -650,7 +650,17 @@ namespace PPTServiceUltra
 			{
 				PptAnalyzer.InitPptAnalyzer(_pptFilePath);
 			}
-			_currentPage = GetCurrentPage(_slideShowWindow);
+			// 新的一场放映：页码先归位到 1，再尝试读真实页码。
+			// 之前直接 _currentPage = GetCurrentPage(...)：COM 还没准备好时返回 0，
+			// 而 _currentPage 是上一场留下的旧值（上一场可能停在第 37 页），
+			// 于是新一轮一开始工具栏先显示 37，等 2~3 秒后 COM 通了才跳回 1。
+			// 现在无论读到什么都先归 1，读到真实页码再覆盖。
+			_currentPage = 1;
+			int beginPage = GetCurrentPage(_slideShowWindow);
+			if (beginPage > 0)
+			{
+				_currentPage = beginPage;
+			}
 			_hwnd = ResolveShowWindowHandle();
 			if (_hwnd != IntPtr.Zero)
 			{
