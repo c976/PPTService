@@ -1,6 +1,8 @@
 using System;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.IO;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -49,10 +51,63 @@ namespace PPTServiceUltra
             return (index >= 0 && index < values.Length) ? values[index] : fallback;
         }
 
+        /// <summary>
+        /// 从 PE 文件头读取编译时间（TimeDateStamp）。
+        ///
+        /// 偏移 0x3C 是 e_lfanew（PE 头偏移）；PE 头起始是 "PE\0\0"（4 字节），
+        /// 再跳过 COFF File Header 的 Machine(2)+NumberOfSections(2)，
+        /// 接下来的 4 字节就是 TimeDateStamp（自 1970-01-01 UTC 起的秒数）。
+        ///
+        /// 用文件时间不可靠（安装时复制会改写），PE 头时间戳是链接器写入的
+        /// 真实编译时刻，正是设置窗口要显示的「编译时间」。
+        /// 读不到（非 PE/损坏/时间为 0）时返回 null，调用方显示「未知」。
+        /// </summary>
+        private static DateTime? GetPeBuildTime(string fileName)
+        {
+            try
+            {
+                using (BinaryReader reader = new BinaryReader(new FileStream(fileName, FileMode.Open, FileAccess.Read)))
+                {
+                    reader.BaseStream.Seek(0x3C, SeekOrigin.Begin);
+                    int peOffset = reader.ReadInt32();
+                    if (peOffset <= 0)
+                    {
+                        return null;
+                    }
+                    reader.BaseStream.Seek(peOffset, SeekOrigin.Begin);
+                    uint peSignature = reader.ReadUInt32();
+                    if (peSignature != 0x00004550) // "PE\0\0" 小端
+                    {
+                        return null;
+                    }
+                    // 跳过 Machine(2) + NumberOfSections(2)
+                    reader.BaseStream.Seek(4, SeekOrigin.Current);
+                    int timestamp = reader.ReadInt32();
+                    if (timestamp <= 0)
+                    {
+                        return null;
+                    }
+                    return new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+                        .AddSeconds(timestamp).ToLocalTime();
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         public SettingsWindow()
         {
             InitializeComponent();
-            VersionTextBlock.Text = "PPTServiceUltra 版本 " + GitVersionInfo.InformationalVersion;
+            // 版本号后面附上编译时间：直接读本程序集 PE 头的 TimeDateStamp
+            // （链接器写入的真实编译时刻，不受安装时文件复制时间影响）。
+            DateTime? buildTime = GetPeBuildTime(Assembly.GetExecutingAssembly().Location);
+            string buildTimeText = buildTime.HasValue
+                ? buildTime.Value.ToString("yyyy-MM-dd HH:mm:ss")
+                : "未知";
+            VersionTextBlock.Text = "PPTServiceUltra 版本 " + GitVersionInfo.InformationalVersion +
+                "  编译时间：" + buildTimeText;
             // 窗口级捕获所有复选框与下拉框变更（含 DataTemplate 里的 CheckBox），
             // 一处接线即可覆盖全部设置项，改动即时保存并下发。
             AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler(SettingChanged));
