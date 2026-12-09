@@ -122,6 +122,55 @@ namespace PPTServiceUltra
 			}
 		}
 
+		/// <summary>
+		/// 只导出「当前可视区域附近」的缩略图（后台线程，不阻塞 UI）。
+		///
+		/// 用户反馈：196 页 PPT 点开缩略图面板就卡。根因是面板展开时调
+		/// StartAnalyzeAllAsync(Highest) 全量导出 196 页（30ms×196≈6 秒持续
+		/// 抢演示程序主线程，WPS 的 Slide.Export 是同步渲染，两个程序都卡）。
+		///
+		/// 改为用户建议的「只渲染看得到的」：只导出 center±range 范围的页，
+		/// 滚动到新区域时再补导。范围外保持占位图，直到滚到那里。
+		/// 防重入：已有导出线程在跑时忽略新请求（范围会由下一次 tick 再带上）。
+		/// </summary>
+		public static void EnsureThumbnailsInRange(int center, int range)
+		{
+			if (!PptOperator.Instance.IsShowing)
+			{
+				return;
+			}
+			// 二维码分享会调 PptExportAllImages 全量导出并置该标志，
+			// 此时不要启动按需导出抢 AnalyzeLocker / 演示程序主线程。
+			if (_isBreakExportAsync || _isAnalyzingAll)
+			{
+				return;
+			}
+			lock (AnalyzeLocker)
+			{
+				// 已有后台导出在跑就不重复起线程。
+				if (_thread != null && _thread.IsAlive)
+				{
+					return;
+				}
+				_thread = new Thread(() =>
+				{
+					try
+					{
+						PptExportRangeImage(PptOperator.Instance.PptFilePath, null, center, range);
+						UpdateListBoxItem();
+					}
+					catch (Exception ex)
+					{
+						Log.WriteDebug("EnsureThumbnailsInRange failed: " + ex.Message);
+					}
+				})
+				{
+					IsBackground = true
+				};
+				_thread.Start();
+			}
+		}
+
 		public static bool SeewoLinkRequest(int startIndex, int range = 4)
 		{
 			if (startIndex + range < 1 || startIndex - range > PptOperator.Instance.SlidesCount)

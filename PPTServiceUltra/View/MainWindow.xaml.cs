@@ -416,7 +416,10 @@ namespace PPTServiceUltra
 			SyntacticSugar.CurrentDispatcherBeginInvoke(DispatcherPriority.Background, UpdatePageIndex);
 			RestorePptOrAnnotationFocus(true);
 			PptAnalyzer.CurrentShowPosition = _currentPageIndex;
-			PptAnalyzer.StartAnalyzeAllAsync(AnalyzeRate.Highest);
+			// 只导出当前页附近的缩略图，不再全量导出所有页：
+			// 196 页全量导出要几秒、持续抢演示程序主线程（WPS/Office 都卡）。
+			// 滚动到新区域时由 EnsureVisibleThumbnailsLoaded 补导。
+			PptAnalyzer.EnsureThumbnailsInRange(_currentPageIndex, 8);
 		}
 
 		private void ShowRightSlideManagerView_OnCompleted(object sender, EventArgs e)
@@ -427,7 +430,8 @@ namespace PPTServiceUltra
 			SyntacticSugar.CurrentDispatcherBeginInvoke(DispatcherPriority.Background, UpdatePageIndex);
 			RestorePptOrAnnotationFocus(true);
 			PptAnalyzer.CurrentShowPosition = _currentPageIndex;
-			PptAnalyzer.StartAnalyzeAllAsync(AnalyzeRate.Highest);
+			// 同左侧：只导出当前页附近，不全量导出。
+			PptAnalyzer.EnsureThumbnailsInRange(_currentPageIndex, 8);
 		}
 
 		private void HiddenLeftSlideManagerView_OnCompleted(object sender, EventArgs e)
@@ -1120,6 +1124,7 @@ namespace PPTServiceUltra
 				AddSelectedIndex(RightSlideListBox, visible);
 
 				int remaining = MaxThumbnailDecodePerTick;
+				int missingPage = 0;
 				for (int index = 0; index < SlideItems.Count; index++)
 				{
 					SlideItem item = SlideItems[index];
@@ -1144,6 +1149,16 @@ namespace PPTServiceUltra
 						item.EnsureBitmapLoaded();
 						remaining--;
 					}
+					// 可视区内但缩略图还没导出（路径为空）→ 记下页码，循环后补导。
+					if (string.IsNullOrEmpty(item.ThumbnailPath) && missingPage == 0)
+					{
+						missingPage = index + 1;
+					}
+				}
+				// 滚动到新区域时补导这一批（后台线程；内部防重入+避开二维码分享）。
+				if (missingPage > 0)
+				{
+					PptAnalyzer.EnsureThumbnailsInRange(missingPage, 8);
 				}
 			}
 			catch
