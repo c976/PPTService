@@ -44,7 +44,12 @@
   <Style x:Key="Style.ListBox0" TargetType="{x:Type ListBox}">
     <Setter Property="ListBox.SelectionMode" Value="Single" />
     <Setter Property="Background" Value="#01000000" />
-    <Setter Property="ScrollViewer.CanContentScroll" Value="False" />
+    <!-- 启用 UI 虚拟化：CanContentScroll=False 时 WPF 按像素平滑滚动，
+         虚拟化被禁用，196 页会生成 196 个 ListBoxItem 容器（卡顿根源）。
+         改 True 后按项滚动、只生成可视项容器，翻页不再随页数线性变卡。 -->
+    <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
+    <Setter Property="VirtualizingStackPanel.IsVirtualizing" Value="True" />
+    <Setter Property="VirtualizingStackPanel.VirtualizationMode" Value="Recycling" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
     <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden" />
@@ -56,7 +61,12 @@
   <Style x:Key="Style.ListBox1440" TargetType="{x:Type ListBox}">
     <Setter Property="ListBox.SelectionMode" Value="Single" />
     <Setter Property="Background" Value="#01000000" />
-    <Setter Property="ScrollViewer.CanContentScroll" Value="False" />
+    <!-- 启用 UI 虚拟化：CanContentScroll=False 时 WPF 按像素平滑滚动，
+         虚拟化被禁用，196 页会生成 196 个 ListBoxItem 容器（卡顿根源）。
+         改 True 后按项滚动、只生成可视项容器，翻页不再随页数线性变卡。 -->
+    <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
+    <Setter Property="VirtualizingStackPanel.IsVirtualizing" Value="True" />
+    <Setter Property="VirtualizingStackPanel.VirtualizationMode" Value="Recycling" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
     <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden" />
@@ -68,7 +78,12 @@
   <Style x:Key="Style.ListBox3800" TargetType="{x:Type ListBox}">
     <Setter Property="ListBox.SelectionMode" Value="Single" />
     <Setter Property="Background" Value="#01000000" />
-    <Setter Property="ScrollViewer.CanContentScroll" Value="False" />
+    <!-- 启用 UI 虚拟化：CanContentScroll=False 时 WPF 按像素平滑滚动，
+         虚拟化被禁用，196 页会生成 196 个 ListBoxItem 容器（卡顿根源）。
+         改 True 后按项滚动、只生成可视项容器，翻页不再随页数线性变卡。 -->
+    <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
+    <Setter Property="VirtualizingStackPanel.IsVirtualizing" Value="True" />
+    <Setter Property="VirtualizingStackPanel.VirtualizationMode" Value="Recycling" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
     <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden" />
