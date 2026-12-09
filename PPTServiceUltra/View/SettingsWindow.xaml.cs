@@ -107,7 +107,7 @@ namespace PPTServiceUltra
                 ? buildTime.Value.ToString("yyyy-MM-dd HH:mm:ss")
                 : "未知";
             VersionTextBlock.Text = "PPTServiceUltra 版本 " + GitVersionInfo.InformationalVersion +
-                "  编译时间：" + buildTimeText;
+                " " + buildTimeText;
             // 窗口级捕获所有复选框与下拉框变更（含 DataTemplate 里的 CheckBox），
             // 一处接线即可覆盖全部设置项，改动即时保存并下发。
             AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler(SettingChanged));

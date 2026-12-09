@@ -44,11 +44,13 @@
   <Style x:Key="Style.ListBox0" TargetType="{x:Type ListBox}">
     <Setter Property="ListBox.SelectionMode" Value="Single" />
     <Setter Property="Background" Value="#01000000" />
-    <!-- 不能启用 WPF 虚拟化：本窗口在 Show() 时会动态切换 ListBox 样式，
-         ItemsHost 已 Measure 后再改 VirtualizationMode 附加属性会抛
-         InvalidOperationException（工具栏整个不显示）。保持 False，
-         改用代码层的「可视区加载/释放位图 + 按需导出」降低卡顿。 -->
-    <Setter Property="ScrollViewer.CanContentScroll" Value="False" />
+    <!-- 开启按项滚动（ListBox 默认 ItemsPanel 即 VirtualizingStackPanel，
+         默认已虚拟化）。注意：三档样式必须**都**设 True，且**绝不能**写
+         VirtualizationMode/IsVirtualizing 附加属性 —— 本窗口 Show() 时会动态
+         换 Style，ItemsHost 已 Measure 后改 VirtualizationMode 会抛
+         InvalidOperationException 导致工具栏不显示（2026-12-10 踩过）。
+         三档同为 True 则换 Style 时该值不变、不触发重应用，安全。 -->
+    <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
     <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden" />
@@ -60,11 +62,13 @@
   <Style x:Key="Style.ListBox1440" TargetType="{x:Type ListBox}">
     <Setter Property="ListBox.SelectionMode" Value="Single" />
     <Setter Property="Background" Value="#01000000" />
-    <!-- 不能启用 WPF 虚拟化：本窗口在 Show() 时会动态切换 ListBox 样式，
-         ItemsHost 已 Measure 后再改 VirtualizationMode 附加属性会抛
-         InvalidOperationException（工具栏整个不显示）。保持 False，
-         改用代码层的「可视区加载/释放位图 + 按需导出」降低卡顿。 -->
-    <Setter Property="ScrollViewer.CanContentScroll" Value="False" />
+    <!-- 开启按项滚动（ListBox 默认 ItemsPanel 即 VirtualizingStackPanel，
+         默认已虚拟化）。注意：三档样式必须**都**设 True，且**绝不能**写
+         VirtualizationMode/IsVirtualizing 附加属性 —— 本窗口 Show() 时会动态
+         换 Style，ItemsHost 已 Measure 后改 VirtualizationMode 会抛
+         InvalidOperationException 导致工具栏不显示（2026-12-10 踩过）。
+         三档同为 True 则换 Style 时该值不变、不触发重应用，安全。 -->
+    <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
     <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden" />
@@ -76,11 +80,13 @@
   <Style x:Key="Style.ListBox3800" TargetType="{x:Type ListBox}">
     <Setter Property="ListBox.SelectionMode" Value="Single" />
     <Setter Property="Background" Value="#01000000" />
-    <!-- 不能启用 WPF 虚拟化：本窗口在 Show() 时会动态切换 ListBox 样式，
-         ItemsHost 已 Measure 后再改 VirtualizationMode 附加属性会抛
-         InvalidOperationException（工具栏整个不显示）。保持 False，
-         改用代码层的「可视区加载/释放位图 + 按需导出」降低卡顿。 -->
-    <Setter Property="ScrollViewer.CanContentScroll" Value="False" />
+    <!-- 开启按项滚动（ListBox 默认 ItemsPanel 即 VirtualizingStackPanel，
+         默认已虚拟化）。注意：三档样式必须**都**设 True，且**绝不能**写
+         VirtualizationMode/IsVirtualizing 附加属性 —— 本窗口 Show() 时会动态
+         换 Style，ItemsHost 已 Measure 后改 VirtualizationMode 会抛
+         InvalidOperationException 导致工具栏不显示（2026-12-10 踩过）。
+         三档同为 True 则换 Style 时该值不变、不触发重应用，安全。 -->
+    <Setter Property="ScrollViewer.CanContentScroll" Value="True" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
     <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden" />
