@@ -30,6 +30,13 @@ namespace PPTServiceUltra
 
 		private int _currentPageIndex;
 
+		/// <summary>
+		/// 程序化设置 ListBox.SelectedIndex（翻页跟随、列表重建）期间抑制
+		/// SelectionChanged —— 否则 WPF 异步排队的事件会在重新订阅后到达，
+		/// 被当成「用户点缩略图」触发 GotoSlide，让 PPT 自动播放下一个动画。
+		/// </summary>
+		private bool _suppressSlideListSelection;
+
 		private string _prePptFilePath;
 
 		/// <summary>是否允许窗口真正关闭；仅系统注销/关机或程序内部主动退出时置 true。</summary>
@@ -936,16 +943,23 @@ namespace PPTServiceUltra
 			});
 		}
 
-		private void SubscribeSelectionChangedEvent()
-		{
-			LeftSlideListBox.SelectionChanged += SlideListBox_SelectionChanged;
-			RightSlideListBox.SelectionChanged += SlideListBox_SelectionChanged;
-		}
-
 		private void CancelSubscribeSelectionChangedEvent()
 		{
 			LeftSlideListBox.SelectionChanged -= SlideListBox_SelectionChanged;
 			RightSlideListBox.SelectionChanged -= SlideListBox_SelectionChanged;
+			_suppressSlideListSelection = true;
+		}
+
+		private void SubscribeSelectionChangedEvent()
+		{
+			LeftSlideListBox.SelectionChanged += SlideListBox_SelectionChanged;
+			RightSlideListBox.SelectionChanged += SlideListBox_SelectionChanged;
+			// 不能在这里立刻清标志：WPF 的 SelectionChanged 可能经 Dispatcher
+			// 异步排队，重新订阅后才到达 → 误触发 GotoSlide（PPT 自动播放动画）。
+			// 延后到下一轮 Dispatcher 空闲时清除，确保排队的事件都被过滤掉。
+			SyntacticSugar.CurrentDispatcherBeginInvoke(
+				System.Windows.Threading.DispatcherPriority.Background,
+				() => { _suppressSlideListSelection = false; });
 		}
 
 		private void SetLeftRightOpacity()
@@ -1382,6 +1396,13 @@ namespace PPTServiceUltra
 
 		private void SlideListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
 		{
+			// 程序化设置选中项时忽略：WPF 可能把 SelectionChanged 异步排队，
+			// 在事件重新订阅后才送达，此时若执行 GotoSlide 会让 PPT
+			// 在放映Toolbar加载时自动播放下一个动画（用户实测bug）。
+			if (_suppressSlideListSelection)
+			{
+				return;
+			}
 			SyntacticSugar.TryCatchAction(() =>
 			{
 				ListBox listBox = sender as ListBox;
