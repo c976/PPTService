@@ -512,6 +512,22 @@ namespace PPTServiceUltra
 
 		public void NextPage()
 		{
+			// [临时诊断] 定位「工具栏加载时 PPT 自动播放下一个动画」：
+			// 记录每次 NextPage 的调用来源（调用栈前几帧），定位完移除。
+			try
+			{
+				System.Diagnostics.StackTrace stack = new System.Diagnostics.StackTrace(false);
+				string callers = string.Empty;
+				int count = Math.Min(stack.FrameCount, 8);
+				for (int i = 1; i < count; i++)
+				{
+					System.Diagnostics.StackFrame frame = stack.GetFrame(i);
+					callers += (frame.GetMethod() != null ? frame.GetMethod().Name : "?") + "<-";
+				}
+				Log.WriteError("[NextPageDiag] active=" + (Active != null ? Active.GetType().Name : "null") +
+					" showing=" + IsShowing + " callers=" + callers);
+			}
+			catch { }
 			if (DebugMode.IsEnabled)
 			{
 				_debugPage = Math.Min(DebugMode.SlidesCount, _debugPage + 1);
