@@ -42,6 +42,14 @@ namespace PPTServiceUltra
 		// 来得及绑定就被立刻误判失败切到 ROT。
 		private bool _lastPptRunning;
 
+		// 上次看门狗轮询时是否检测到放映窗口：用于「放映窗口从无到有」边沿。
+		// 编辑窗口与放映窗口是同一个 POWERPNT 进程，不能用进程出现做判据；
+		// 只有放映窗口本身的出现才是「新一场开始」的可靠信号。
+		private bool _lastShowWindowPresent;
+
+		// 本场是否已经因「放映窗口出现」给过 COM 一次重试机会（避免每轮反复切通道抖动）。
+		private bool _comRetriedThisShow;
+
 		// WPS 放映窗口出现的时间：给兼容 COM 模式留出收到 ShowBegin 的机会，
 		// 观察期内不因「COM 还没放映」就抢切 ROT。
 		private DateTime _wpsShowWindowSince = DateTime.MinValue;
@@ -472,8 +480,42 @@ namespace PPTServiceUltra
 				// 若 COM 依旧异常，看门狗会在宽限期后再次切回 ROT，不影响这一场的可用性。
 				Log.WriteDebug("Auto mode: show window ended, retry COM for next show.");
 				SwitchChannel(UserConfig.InvokeModeCom);
+				// 新一场允许再给 COM 一次机会（重置「本场已重试」标记）。
+				_comRetriedThisShow = false;
 				return;
 			}
+
+			// ②-b 新一场开始时，给 COM 一次重试机会（不限当前通道）。
+			// 背景：上一场结束放映时 COM 若持续忙 >3 秒（连续6次失败），绑定会被断开、
+			// 看门狗切到 WinEvent/ROT。而「窗口消失回切 COM」只对 ROT 生效，
+			// 卡在 WinEvent 时没有回切路径 → 下一场不用 COM（用户实测问题）。
+			// 编辑窗口与放映窗口同属一个 POWERPNT 进程，不能用「进程出现」判新场，
+			// 这里用「放映窗口从无到有」边沿作为「新一场开始」的可靠信号。
+			// 每场只重试一次（_comRetriedThisShow），避免每轮切通道抖动。
+			bool showWindowPresent = ProcessHelper.FindSlideShowWindow() != IntPtr.Zero;
+			if (showWindowPresent && !_lastShowWindowPresent)
+			{
+				// 放映窗口刚出现 = 新一场开始。
+				_comRetriedThisShow = false;
+			}
+			if (!showWindowPresent)
+			{
+				// 放映窗口消失：本场结束，下一场重新允许重试。
+				_comRetriedThisShow = false;
+			}
+			_lastShowWindowPresent = showWindowPresent;
+
+			if (showWindowPresent && _active != _com && !_comRetriedThisShow &&
+				!_switching)
+			{
+				_comRetriedThisShow = true;
+				// 给 COM 一段新的绑定宽限期，避免刚切过去就因旧 deadline 过期被误判失败。
+				_comBindDeadline = DateTime.Now.AddSeconds(8.0);
+				Log.WriteDebug("Auto mode: new show window detected, retry COM channel once.");
+				SwitchChannel(UserConfig.InvokeModeCom);
+				return;
+			}
+
 			if (IsShowing)
 			{
 				return;
