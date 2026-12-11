@@ -562,6 +562,9 @@ namespace PPTServiceUltra
 		private void EraserSliderPopup_OnOpened(object sender, EventArgs e)
 		{
 			EraserSlide.Value = 0.0;
+			// 与颜色窗口同款的打开动画（Scale 0→1 + BackEase 回弹）。
+			// KeyFrame 从 Value=0 起，重复打开也会重新播放，无需手动重置 ScaleTransform。
+			(Resources["ShowEraserSliderStoryBoard"] as Storyboard)?.Begin();
 		}
 
 		/// <summary>橡皮模式下再点橡皮：滑杆已开则收起，未开则弹出。

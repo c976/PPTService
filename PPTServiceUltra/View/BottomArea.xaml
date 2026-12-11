@@ -26,6 +26,25 @@
           </EasingDoubleKeyFrame>
         </DoubleAnimationUsingKeyFrames>
       </Storyboard>
+      <!-- 橡皮滑杆打开动画：与颜色窗口 ShowColorDiskStoryBoard 同款（Scale 0→1 + BackEase 回弹）。 -->
+      <Storyboard x:Key="ShowEraserSliderStoryBoard">
+        <DoubleAnimationUsingKeyFrames Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)" Storyboard.TargetName="EraserSliderStoryBoardGrid">
+          <EasingDoubleKeyFrame KeyTime="0" Value="0" />
+          <EasingDoubleKeyFrame KeyTime="0:0:0.3" Value="1">
+            <EasingDoubleKeyFrame.EasingFunction>
+              <BackEase Amplitude="0.2" />
+            </EasingDoubleKeyFrame.EasingFunction>
+          </EasingDoubleKeyFrame>
+        </DoubleAnimationUsingKeyFrames>
+        <DoubleAnimationUsingKeyFrames Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)" Storyboard.TargetName="EraserSliderStoryBoardGrid">
+          <EasingDoubleKeyFrame KeyTime="0" Value="0" />
+          <EasingDoubleKeyFrame KeyTime="0:0:0.3" Value="1">
+            <EasingDoubleKeyFrame.EasingFunction>
+              <BackEase Amplitude="0.2" />
+            </EasingDoubleKeyFrame.EasingFunction>
+          </EasingDoubleKeyFrame>
+        </DoubleAnimationUsingKeyFrames>
+      </Storyboard>
       <!-- 橡皮「滑动清屏」滑杆（1:1 移植自桌面批注 DesktopEraserPopupBorder）：
            拖动到底（≥0.8）才清当前页，避免误触；松手后自动回弹。 -->
       <Style x:Key="Style.Slider.Eraser" TargetType="{x:Type Slider}">
@@ -280,9 +299,18 @@
       <!-- 橡皮已选中时再次点击橡皮弹出（1:1 移植自桌面批注 DesktopEraserPopupBorder）：
            水平滑杆，拇指为 eraserthumb 图标，滑到底（≥0.8）清当前页。 -->
       <Popup Name="EraserSliderPopup" Grid.Column="0" Grid.ColumnSpan="4" Width="230" Height="100" StaysOpen="True" Placement="Top" VerticalOffset="-5" AllowsTransparency="True" Opened="EraserSliderPopup_OnOpened">
-        <Border Name="EraserPopupRootBorder" Width="230" Height="100" Background="{DynamicResource Theme.PopupBackground}" CornerRadius="4">
-          <Slider Name="EraserSlide" Maximum="1" Style="{StaticResource Style.Slider.Eraser}" Thumb.DragStarted="EraserSlide_DragStarted" Thumb.DragCompleted="EraserSlide_DragCompleted" />
-        </Border>
+        <Grid Background="#00FFFFFF">
+          <Grid Name="EraserSliderStoryBoardGrid" RenderTransformOrigin="0.5,1">
+            <UIElement.RenderTransform>
+              <TransformGroup>
+                <ScaleTransform ScaleX="0" ScaleY="0" />
+              </TransformGroup>
+            </UIElement.RenderTransform>
+            <Border Name="EraserPopupRootBorder" Width="230" Height="100" Background="{DynamicResource Theme.PopupBackground}" CornerRadius="4">
+              <Slider Name="EraserSlide" Maximum="1" Style="{StaticResource Style.Slider.Eraser}" Thumb.DragStarted="EraserSlide_DragStarted" Thumb.DragCompleted="EraserSlide_DragCompleted" />
+            </Border>
+          </Grid>
+        </Grid>
       </Popup>
     </Grid>
     <Grid Name="PlaceholderGrid" Column="3" Width="4" />
