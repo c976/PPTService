@@ -620,7 +620,12 @@ namespace PPTServiceUltra.Paint.Inks
 		{
 			return new DrawingAttributes
 			{
-				FitToCurve = false,
+				// 圆润处理：开启 WPF 原生曲线拟合（GetBezierStylusPoints）。
+				// 关闭时笔迹是原始采样点直线连接，快速书写点距大 → 明显折线感；
+				// 开启后 WPF 用贝塞尔重采样，配合 StylusTip.Ellipse + 压感，
+				// 实时笔迹与静态笔迹（AsInk clone 同一份 DrawingAttributes）都会变圆润。
+				// 荧光笔有独立 UpdateDrawingAttributes 覆盖，不受此处影响。
+				FitToCurve = true,
 				IgnorePressure = false,
 				StylusTip = StylusTip.Ellipse,
 				Color = inkBoardSettings.InkColor,
