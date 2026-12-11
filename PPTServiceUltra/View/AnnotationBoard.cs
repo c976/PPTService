@@ -30,9 +30,6 @@ namespace PPTServiceUltra
 		private readonly Mode _softPenMode = new SoftPenMode();
 		// 后备：硬笔框架 + 鼠标输入（原 PPT 管线，笔迹偏细），改 GotoInk 一行可切回。
 		private readonly Mode _legacyPenMode = new MouseEnabledPenWritingMode();
-		// 1:1 移植自 net6 的 BeautifiedInk（贝塞尔插值 + 速度平滑 + 多边形轮廓），但 net6 里该
-		// 模式是死代码从未启用；实测起笔过粗/弯曲过细，故保留但不接入（改 GotoInk 一行可试）。
-		private readonly Mode _beautifiedPenMode = new BeautifiedInkMode();
 
 		// 输入捕获说明（关键）：
 		// MainWindow 是 AllowsTransparency 的分层窗口（Style.Window：Background="#00FFFFFF"，alpha=0），
@@ -101,7 +98,7 @@ namespace PPTServiceUltra
 		{
 			// 使用 net6 桌面批注同款 SoftPenMode 管线（SoftPenStrokeBuilder 起笔 0.5 压力
 			// + 8 点渐变笔锋），笔迹粗细均匀圆润，对齐用户对比图的 net6 效果。
-			// 回退：_legacyPenMode（原 PPT 硬笔管线，偏细）/ _beautifiedPenMode（移植死代码，起笔粗）。
+			// 回退：_legacyPenMode（原 PPT 硬笔管线，偏细），改下一行即可。
 			InkBoard.Mode = _softPenMode;
 			// 笔模式：MainWindow 场景用 alpha=1 背景让分层窗口在该区域捕获输入
 			// （视觉仍近乎透明，PPT 可见）；板中板有白底，保持纯透明即可。
