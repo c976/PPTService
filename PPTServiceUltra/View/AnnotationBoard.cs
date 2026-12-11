@@ -24,8 +24,11 @@ namespace PPTServiceUltra
 	{
 		private readonly IDesktopBoardModesProvider _modesProvider = new DefaultDesktopBoardModesProvider();
 
-		// 当前使用的笔模式：标准 SoftPen 管线（与 net6 桌面批注实际使用的同源），
-		// 经 MouseEnabledPenWritingMode 允许鼠标输入。起笔 0.5 压力 + 8 点渐变笔锋，粗细均匀圆润。
+		// net6 桌面批注实际使用的软笔管线：SoftPenMode → SoftPenDynamicInk → SoftPenStrokeBuilder，
+		// 起笔压力 0.5 + 后续 8 点渐变笔锋，笔迹粗细均匀圆润（用户对比图下排效果）。
+		// PenMode 天然支持鼠标输入，无需 MouseEnabled 子类。
+		private readonly Mode _softPenMode = new SoftPenMode();
+		// 后备：硬笔框架 + 鼠标输入（原 PPT 管线，笔迹偏细），改 GotoInk 一行可切回。
 		private readonly Mode _legacyPenMode = new MouseEnabledPenWritingMode();
 		// 1:1 移植自 net6 的 BeautifiedInk（贝塞尔插值 + 速度平滑 + 多边形轮廓），但 net6 里该
 		// 模式是死代码从未启用；实测起笔过粗/弯曲过细，故保留但不接入（改 GotoInk 一行可试）。
@@ -96,11 +99,10 @@ namespace PPTServiceUltra
 
 		public void GotoInk()
 		{
-			// 使用标准 SoftPen 笔迹管线（SoftPenStrokeBuilder 的起笔 0.5 压力 + 8 点渐变笔锋）。
-			// 这正是 net6 桌面批注实际使用的管线，笔迹粗细均匀、圆润；其 BeautifiedInkMode
-			// 在 net6 里是未被实例化的死代码，实测起笔过粗、弯曲过细，故不启用。
-			// 如需再试 BeautifiedInk，把下一行改成 InkBoard.Mode = _beautifiedPenMode;
-			InkBoard.Mode = _legacyPenMode;
+			// 使用 net6 桌面批注同款 SoftPenMode 管线（SoftPenStrokeBuilder 起笔 0.5 压力
+			// + 8 点渐变笔锋），笔迹粗细均匀圆润，对齐用户对比图的 net6 效果。
+			// 回退：_legacyPenMode（原 PPT 硬笔管线，偏细）/ _beautifiedPenMode（移植死代码，起笔粗）。
+			InkBoard.Mode = _softPenMode;
 			// 笔模式：MainWindow 场景用 alpha=1 背景让分层窗口在该区域捕获输入
 			// （视觉仍近乎透明，PPT 可见）；板中板有白底，保持纯透明即可。
 			// 触摸 / 压感笔 / 橡皮 / 鼠标均可落到 Board 的笔迹管线。
