@@ -17,29 +17,31 @@ public static class PolygonGenerator
 		public double c;
 	}
 
-	// net4.5/C#6 不支持 struct 字段初始化表达式和显式无参构造 → 改为 class，语义等价
-	public class connect_info
+	// 必须是 struct：① 代码里有 default(connect_info)，class 会得 null 导致空引用；
+	// ② list.Add(item) 后循环继续复用 item，值类型才是拷贝、不污染已加入元素。
+	// net6 的字段初始化器(-1)在 default/new 时的差异不影响结果（字段在 Add 前均重新赋值）。
+	public struct connect_info
 	{
-		public int big_idx = -1;
+		public int big_idx;
 
-		public int small_idx = -1;
+		public int small_idx;
 
-		public PolyPoint add_point = new PolyPoint();
+		public PolyPoint add_point;
 	}
 
-	public class cross_region
+	public struct cross_region
 	{
-		public point_poly_relation relation = point_poly_relation.relation_unknow;
+		public point_poly_relation relation;
 
-		public PolyPoint on_big_point = default(PolyPoint);
+		public PolyPoint on_big_point;
 
-		public int on_big_p_idx = 0;
+		public int on_big_p_idx;
 
-		public PolyPoint small_point = default(PolyPoint);
+		public PolyPoint small_point;
 
-		public int small_p_idx = 0;
+		public int small_p_idx;
 
-		public MergeDirection small_p_direction = (MergeDirection)0;
+		public MergeDirection small_p_direction;
 	}
 
 	public enum point_poly_relation
