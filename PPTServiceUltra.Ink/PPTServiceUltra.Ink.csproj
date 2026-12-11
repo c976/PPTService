@@ -698,6 +698,10 @@
     <Compile Include="Inks\PPTServiceUltra\Paint\Inks\WritingDynamicRenderer.cs" />
     <Compile Include="Inks\PPTServiceUltra\Paint\Inks\WritingInkRecorder.cs" />
     <Compile Include="Inks\PPTServiceUltra\Paint\Inks\WritingMode.cs" />
+    <!-- net6 BeautifiedInk 笔迹美化管线框架层（1:1 移植，net4.5 语法降级） -->
+    <Compile Include="Inks\PPTServiceUltra\Paint\Inks\BeautifiedInk.cs" />
+    <Compile Include="Inks\PPTServiceUltra\Paint\Inks\BeautifiedInkMode.cs" />
+    <Compile Include="Inks\PPTServiceUltra\Paint\Inks\Storage\BeautifiedInkSaveInfo.cs" />
     <Compile Include="Inks\PPTServiceUltra\Paint\Inks\WritingPenMode.cs" />
     <Compile Include="Inks\PPTServiceUltra\Paint\Inks_\System_\Windows_\Input\StylusPlugIns\Bindf.cs" />
     <Compile Include="Inks\PPTServiceUltra\Paint\Inks_\System_\Windows_\Input\StylusPlugIns\DispatcherShutdownStartedEventManager.cs" />

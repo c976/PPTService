@@ -1177,6 +1177,17 @@
     <Compile Include="Hardware\ISmartPenProvider.cs" />
     <Compile Include="Hardware\ITouchArea.cs" />
     <Compile Include="Hardware\TouchAreaData.cs" />
+    <!-- net6 BeautifiedInk 笔迹美化管线（1:1 移植，net4.5 语法降级） -->
+    <Compile Include="InkBeautify\PointerStatus.cs" />
+    <Compile Include="InkBeautify\MergeDirection.cs" />
+    <Compile Include="InkBeautify\InkPoint.cs" />
+    <Compile Include="InkBeautify\BasicPoint.cs" />
+    <Compile Include="InkBeautify\PointWithWidth.cs" />
+    <Compile Include="InkBeautify\OutPoint.cs" />
+    <Compile Include="InkBeautify\PointInnerExtensions.cs" />
+    <Compile Include="InkBeautify\BezierPointInterpolation.cs" />
+    <Compile Include="InkBeautify\PolygonGenerator.cs" />
+    <Compile Include="InkBeautify\WidthBeautifier.cs" />
     <Page Include="themes\generic.xaml"><LogicalName>themes/generic.xaml</LogicalName></Page>
     <Page Include="themes\style.contentdialog.xaml"><LogicalName>themes/style.contentdialog.xaml</LogicalName></Page>
     <Page Include="themes\style.loadingview.xaml"><LogicalName>themes/style.loadingview.xaml</LogicalName></Page>

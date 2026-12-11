@@ -24,9 +24,11 @@ namespace PPTServiceUltra
 	{
 		private readonly IDesktopBoardModesProvider _modesProvider = new DefaultDesktopBoardModesProvider();
 
-		// 鼠标也能书写 / 擦除的笔模式（原版只认触屏 / 压感笔）。复用同一实例，
-		// 与 DefaultDesktopBoardModesProvider.PenMode 的 Lazy 单例用法保持一致。
-		private readonly Mode _penMode = new MouseEnabledPenWritingMode();
+		// net6 式美化笔迹模式：贝塞尔插值 + 速度平滑 + 圆形笔尖多边形轮廓，
+		// 笔迹更圆润。完整 1:1 移植自 net6 的 BeautifiedInk 管线。
+		// 保留 _legacyPenMode 以便需要时快速回退（改 GotoInk 一行即可）。
+		private readonly Mode _legacyPenMode = new MouseEnabledPenWritingMode();
+		private readonly Mode _beautifiedPenMode = new BeautifiedInkMode();
 
 		// 输入捕获说明（关键）：
 		// MainWindow 是 AllowsTransparency 的分层窗口（Style.Window：Background="#00FFFFFF"，alpha=0），
@@ -93,7 +95,9 @@ namespace PPTServiceUltra
 
 		public void GotoInk()
 		{
-			InkBoard.Mode = _penMode;
+			// 使用 net6 式美化笔迹模式（贝塞尔插值 + 速度平滑，笔迹更圆润）。
+			// 如需回退原版笔迹，把下一行改成 InkBoard.Mode = _legacyPenMode;
+			InkBoard.Mode = _beautifiedPenMode;
 			// 笔模式：MainWindow 场景用 alpha=1 背景让分层窗口在该区域捕获输入
 			// （视觉仍近乎透明，PPT 可见）；板中板有白底，保持纯透明即可。
 			// 触摸 / 压感笔 / 橡皮 / 鼠标均可落到 Board 的笔迹管线。
