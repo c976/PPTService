@@ -76,7 +76,10 @@ namespace PPTServiceUltra
 			((PPTServiceUltra.Paint.Framework.IPaintInitializer)new PPTServiceUltra.Paint.Inks.Initializer()).Initialize(board);
 			SetInkColor(Color.FromRgb(242, 24, 24));
 			// 默认鼠标模式：Board 不命中，点击穿透到下方 PPT（工具栏按钮仍在其之上可点）。
-			board.IsHitTestVisible = false;
+			// 独立窗口模式例外：命中由窗口级 WS_EX_TRANSPARENT 控制，Board 常驻可命中，
+			// 且只在构造时设一次——切模式时重复赋值 IsHitTestVisible/Background 会触发
+			// WPF 重绘闪烁（品课切模式不闪正是因为从不改这些属性）。
+			board.IsHitTestVisible = UseIndependentBoardWindow;
 			// 主题 BAML 未被嵌入（或资源名不匹配）时 Board 没有模板、输入层不存在，
 			// 表现为「怎么都画不出笔迹」，这里用代码模板兜底。
 			if (board.TryFindResource(typeof(Board)) == null)
@@ -89,10 +92,9 @@ namespace PPTServiceUltra
 		{
 			if (UseIndependentBoardWindow)
 			{
-				// 独立窗口模式：Board 常驻纯透明且可命中，穿透与否由宿主窗口的
-				// SetTransparentHitThrough / NotHitThrough 决定（见 AnnotationController）。
-				InkBoard.IsHitTestVisible = true;
-				InkBoard.Background = Brushes.Transparent;
+				// 独立窗口模式：命中由宿主窗口的 WS_EX_TRANSPARENT 切换控制，
+				// Board 的 Background/IsHitTestVisible 构造时已设好，这里绝不再赋值
+				// ——重复赋值会触发 WPF 重绘导致切模式闪烁。
 				return;
 			}
 			// 鼠标（选择）模式：Board 不命中，点击穿透到下方 PPT（工具栏按钮仍在其上可点）。
@@ -117,8 +119,7 @@ namespace PPTServiceUltra
 			InkBoard.Mode = _softPenMode;
 			if (UseIndependentBoardWindow)
 			{
-				InkBoard.IsHitTestVisible = true;
-				InkBoard.Background = Brushes.Transparent;
+				// 只切 Mode，不动 Background/IsHitTestVisible（避免重绘闪烁）。
 				return;
 			}
 			// 笔模式：MainWindow 场景用 alpha=1 背景让分层窗口在该区域捕获输入
@@ -133,8 +134,7 @@ namespace PPTServiceUltra
 			InkBoard.Mode = _modesProvider.EraserMode;
 			if (UseIndependentBoardWindow)
 			{
-				InkBoard.IsHitTestVisible = true;
-				InkBoard.Background = Brushes.Transparent;
+				// 只切 Mode，不动 Background/IsHitTestVisible（避免重绘闪烁）。
 				return;
 			}
 			// 橡皮模式：与笔模式同理，共享同一条 DynamicRenderer 管线。

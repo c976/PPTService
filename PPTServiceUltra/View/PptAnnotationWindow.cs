@@ -44,12 +44,26 @@ namespace PPTServiceUltra
 			PreviewMouseDown += (s, e) =>
 			{
 				ViewHelper.BottomArea?.CloseToolPopups();
+				// 基于拆分前原有的层级机制加强：拆分前点 PPT 区域（Board 捕获）走
+				// MainWindow 的 PreviewMouseDown，会连带维持工具栏层级；拆分后点的是
+				// 本窗口，那条链路收不到，导致第三方窗口失焦后仍压在 PPT 上面，
+				// 必须点工具栏才恢复。这里补一个触发点：复用原有 MakeAppAbovePpt
+				// （不改变它的逻辑），立即把工具栏拉回 PPT 之上、批注窗口压到工具栏下。
+				SyntacticSugar.CurrentDispatcherBeginInvoke(() =>
+				{
+					if (ViewHelper.MainWindow != null && PptOperator.Instance != null && PptOperator.Instance.IsShowing)
+					{
+						WindowStateHelper.MakeAppAbovePpt(ViewHelper.MainWindow);
+						AnnotationController.UpdateIndependentBoardWindowPosition();
+					}
+				});
 			};
 			// 关闭保护：Alt+F4 / 系统菜单关闭都不允许（与 MainWindow 一致）；
 			// 只有程序主动调 CloseForController() 才放行。
 			Closing += (s, e) => { if (!_allowClose) e.Cancel = true; };
 			SourceInitialized += (s, e) =>
 			{
+				ApplyTaskbarVisibilityFix();
 				IntPtr hwnd = new WindowInteropHelper(this).Handle;
 				if (hwnd == IntPtr.Zero) return;
 				HwndSource src = HwndSource.FromHwnd(hwnd);
@@ -92,10 +106,39 @@ namespace PPTServiceUltra
 				WindowInteropHelper helper = new WindowInteropHelper(this);
 				helper.EnsureHandle();
 				helper.Owner = hwnd;
+				// 设置 native Owner 后 WPF 可能重新加上 WS_EX_APPWINDOW，任务栏图标会回来。
+				ApplyTaskbarVisibilityFix();
 			}
 			catch (Exception ex)
 			{
 				Log.WriteError("PptAnnotationWindow.AttachToSlideShow: " + ex.Message);
+			}
+		}
+
+		/// <summary>
+		/// 从任务栏 / Alt+Tab 隐藏批注窗口（与 MainWindow 的做法一致）。
+		/// ShowInTaskbar=false 只对句柄创建前有效，这里在句柄已建后直接改
+		/// GWL_EXSTYLE：加 WS_EX_TOOLWINDOW、清 WS_EX_APPWINDOW，并刷一次样式。
+		/// </summary>
+		private void ApplyTaskbarVisibilityFix()
+		{
+			try
+			{
+				IntPtr hwnd = new WindowInteropHelper(this).Handle;
+				if (hwnd == IntPtr.Zero)
+				{
+					return;
+				}
+				uint exStyle = WindowsApi.GetWindowLong(hwnd, WindowsApi.WindowFlags.GwlExstyle);
+				exStyle |= WindowsApi.WindowFlags.WsExToolWindow;
+				exStyle &= ~WindowsApi.WindowFlags.WsExAppWindow;
+				WindowsApi.SetWindowLong(hwnd, WindowsApi.WindowFlags.GwlExstyle, exStyle);
+				// SWP_NOSIZE|NOMOVE|NOZORDER|NOACTIVATE|FRAMECHANGED：位置与 z 序保持不变。
+				WindowsApi.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0037);
+			}
+			catch (Exception ex)
+			{
+				Log.WriteError("PptAnnotationWindow.ApplyTaskbarVisibilityFix: " + ex.Message);
 			}
 		}
 

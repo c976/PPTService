@@ -204,11 +204,11 @@ namespace PPTServiceUltra
 		{
 			if (UseIndependentBoardWindow)
 			{
-				// 独立窗口模式：结束放映时就清掉本场批注，
-				// 而不是留到下次放映 SetEnabled → Reset 才清。
+				// 结束放映时清掉本场【所有页】批注（ClearSlides），
+				// 而不是留到下次放映 Reset 才清；也不是只清当前页（CleanInk）。
 				if (_board != null)
 				{
-					_board.CleanInk();
+					_board.ClearSlides();
 				}
 				if (_annotationWindow != null)
 				{
@@ -279,8 +279,10 @@ namespace PPTServiceUltra
 			{
 				return;
 			}
-			// 顺序与 DesktopBoardWindow 一致：先切窗口命中态，
-			// 再切 Board 内容。否则中间有一帧「窗口仍捕获但内容已变」导致批注闪烁。
+			// 顺序与 DesktopBoardWindow 一致：先切窗口命中态，再切 Board 内容。
+			// 品课不闪的关键：切模式只切 WS_EX_TRANSPARENT 位 + Board.Mode，
+			// 不改 Board.Background（避免触发 WPF 重绘）。我们照做，不用 WM_SETREDRAW
+			// （冻结重绘会让笔迹渲染变卡，实测得不偿失）。
 			if (UseIndependentBoardWindow && _annotationWindow != null)
 			{
 				_annotationWindow.SetPenetration(mode == Mode.Mouse);

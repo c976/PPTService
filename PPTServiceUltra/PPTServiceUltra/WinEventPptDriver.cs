@@ -457,12 +457,10 @@ namespace PPTServiceUltra
 				{
 					slides = GetProperty(windowPresentation, "Slides");
 					total = ToInt(GetProperty(slides, "Count"));
-					// 不在这里同步加载全部页：LoadSlides 每页一次 COM 调用，
-					// 页数多时会把 UI 线程堵住几百毫秒（工具栏卡顿）。
-					// Slides 属性已改为懒加载（基类实现），真正要用时再填充。
-					_slidesPresentation = windowPresentation;
-					_slides.Clear();
-					_slidesLoadAttempted = false;
+					// 不在每轮轮询里重置 Slides 缓存：旧写法每 300ms 清一次，
+					// PptAnalyzer.RetryThumbnailSize() 再取 FirstOrDefault() 就会
+					// 反复触发全量 LoadSlides（196 页 = 196 次 COM 调用/轮，UI 线程必卡）。
+					// 缓存只在每场放映首次初始化时重置一次（见下面 !_analyzerInitialized 分支）。
 					// 初始化缩略图分析器：设置缩略图保存目录并初始化「已分析页」字典。
 					// 与 ROT 通道的 BeginShow 保持一致 —— 之前只有 ROT 与 COM 通道调过，
 					// 本通道漏掉 → ThumbnailFilePath 为空 / 缓存字典是别的演示文稿的，
@@ -474,6 +472,11 @@ namespace PPTServiceUltra
 					// 缩略图永远导不出来。这里改成失败就允许下轮再试。
 					if (!_analyzerInitialized)
 					{
+						// 每场放映只在这里重置一次 Slide 缓存：换 PPT 时不会沿用上一场的第一页，
+						// 之后整场复用，避免每轮轮询重建 RCW。
+						_slidesPresentation = windowPresentation;
+						_slides.Clear();
+						_slidesLoadAttempted = false;
 						string filePath = GetStringProperty(windowPresentation, "FullName");
 						if (!string.IsNullOrWhiteSpace(filePath))
 						{

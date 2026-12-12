@@ -116,10 +116,26 @@ namespace PPTServiceUltra
 			{
 				return;
 			}
-			List<Slide> loaded = LoadSlides(_slidesPresentation);
-			if (loaded.Count > 0)
+			// 只取第一页，不再 LoadSlides 全量枚举。
+			//
+			// 原实现每页一次后期绑定 COM 调用（WinEvent 通道 196 页实测明显卡顿）。
+			// 现在 Slides 列表的用途只剩 PptAnalyzer 算缩略图宽高比所需的 FirstOrDefault；
+			// 缩略图导出本身走各通道自己的后期绑定 ExportThumbnail，不再依赖强类型列表。
+			// 取第一页仍保留 Item + 默认成员两次尝试，兼容 Office / WPS。
+			object slides = GetProperty(_slidesPresentation, "Slides");
+			if (slides == null)
 			{
-				_slides.AddRange(loaded);
+				return;
+			}
+			object item = GetIndexedProperty(slides, "Item", 1);
+			if (item == null)
+			{
+				item = GetIndexedProperty(slides, "", 1);
+			}
+			Slide first = item as Slide;
+			if (first != null)
+			{
+				_slides.Add(first);
 				_slidesLoadAttempted = true;
 			}
 		}
