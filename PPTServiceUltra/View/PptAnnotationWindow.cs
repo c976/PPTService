@@ -37,6 +37,14 @@ namespace PPTServiceUltra
 				else if (e.Delta < 0) PptOperator.Instance.NextPage();
 				e.Handled = true;
 			};
+			// 独立窗口模式下批注 Board 在【本窗口】里，MainWindow 的 PreviewMouseDown
+			// 收不到落在放映画面上的点击 —— 原来「点 Board 关掉颜色盘/滑杆弹窗」的
+			// 链路因此失效（表现为弹窗失去焦点不关闭）。在这里补上：点在批注窗口上
+			// 就关掉工具栏弹窗，等价于原来的行为。
+			PreviewMouseDown += (s, e) =>
+			{
+				ViewHelper.BottomArea?.CloseToolPopups();
+			};
 			// 关闭保护：Alt+F4 / 系统菜单关闭都不允许（与 MainWindow 一致）；
 			// 只有程序主动调 CloseForController() 才放行。
 			Closing += (s, e) => { if (!_allowClose) e.Cancel = true; };
