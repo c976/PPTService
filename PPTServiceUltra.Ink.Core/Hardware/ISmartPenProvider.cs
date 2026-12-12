@@ -5,7 +5,7 @@ using System.Windows.Interop;
 namespace PPTServiceUltra.Ink.Hardware.Core
 {
 	/// <summary>
-	/// 希沃智能笔 / 电磁笔硬件状态的抽象。
+	/// 智能笔 / 电磁笔硬件状态的抽象。
 	/// 实现位于 PPTServiceUltra.Ink.Hardware（专有硬件程序集）；Ink 本体只依赖本接口。
 	/// 普通电脑上由 HardwareServices 的空实现接管，所有状态为 false/null，不会误触发。
 	/// </summary>

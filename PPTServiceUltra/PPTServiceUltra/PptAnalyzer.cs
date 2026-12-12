@@ -171,7 +171,7 @@ namespace PPTServiceUltra
 			}
 		}
 
-		public static bool SeewoLinkRequest(int startIndex, int range = 4)
+		public static bool BrandLinkRequest(int startIndex, int range = 4)
 		{
 			if (startIndex + range < 1 || startIndex - range > PptOperator.Instance.SlidesCount)
 			{

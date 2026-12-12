@@ -65,7 +65,7 @@ namespace PPTServiceUltra.Ink.Hardware.Core
 			}
 			catch (Exception)
 			{
-				// 普通电脑无希沃硬件程序集 / 加载失败：静默保留空实现。
+				// 普通电脑无硬件程序集 / 加载失败：静默保留空实现。
 			}
 		}
 	}
@@ -90,7 +90,7 @@ namespace PPTServiceUltra.Ink.Hardware.Core
 		public bool IsSelectedButtonPressed(StylusEventArgs e) => false;
 	}
 
-	/// <summary>CV 触控空实现：普通电脑上视为无希沃触控。</summary>
+	/// <summary>CV 触控空实现：普通电脑上视为无触控。</summary>
 	internal sealed class NullCVTouchProvider : ICVTouchProvider
 	{
 		public static readonly NullCVTouchProvider Instance = new NullCVTouchProvider();

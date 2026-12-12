@@ -13,7 +13,7 @@ namespace PPTServiceUltra
 	///
 	/// 触笔双写风险说明：开启后，WPF 会把「真实手写笔 / 触屏」以手写笔设备（StylusDeviceId != 0）上报，
 	/// 把「鼠标」以鼠标设备（StylusDeviceId == 0）上报，二者互不相干，故正常硬件上不会重复成笔；
-	/// 仅当某硬件把真实笔也经鼠标设备（id == 0）双重上报时才会出现双笔，Seewo 数位屏通常以真实笔设备上报，无此问题。
+	/// 仅当某硬件把真实笔也经鼠标设备（id == 0）双重上报时才会出现双笔，该类数位屏通常以真实笔设备上报，无此问题。
 	/// 普通 PC 只有鼠标，亦无重复。
 	/// </summary>
 	internal class MouseEnabledPenWritingMode : SoftPenInputFromBoardWritingMode

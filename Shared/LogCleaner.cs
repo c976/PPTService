@@ -7,7 +7,7 @@ namespace PPTServiceUltra.Shared
 {
 	/// <summary>
 	/// 按日期命名日志（yyyy-MM-dd.log）的自动清理：仅处理传入目录内、文件名是合法日期的 .log，
-	/// 不递归子目录、不影响 %APPDATA%\Seewo 下的第三方日志（如 smartpen）。
+	/// 不递归子目录、不影响 %APPDATA% 下的第三方日志（如 smartpen）。
 	/// 规则：文件名日期早于保留天数（7 天）即删除；或该目录内此类日志总量超过 30MB 时，
 	/// 从最早的开始删到阈值以内。当天文件永远保留，避免删掉正在写入的日志。
 	/// </summary>

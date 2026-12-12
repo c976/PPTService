@@ -12,7 +12,7 @@ namespace PPTServiceUltra
 
 		private static readonly string OfficeVersionKey = "OfficeVersion";
 
-		private static readonly string IsSeewoDeviceKey = "IsSeewoDevice";
+		private static readonly string IsBrandDeviceKey = "IsSeewoDevice";
 
 		private static readonly string IsPptShowTypeSpeakerKey = "IsPptShowTypeSpeaker";
 
@@ -78,15 +78,15 @@ namespace PPTServiceUltra
 			}
 		}
 
-		public string IsSeewoDevice
+		public string IsBrandDevice
 		{
 			get
 			{
-				return GetSettingValue(IsSeewoDeviceKey, "");
+				return GetSettingValue(IsBrandDeviceKey, "");
 			}
 			set
 			{
-				SetSettingValue(IsSeewoDeviceKey, value);
+				SetSettingValue(IsBrandDeviceKey, value);
 			}
 		}
 

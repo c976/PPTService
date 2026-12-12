@@ -59,7 +59,7 @@ namespace PPTServiceUltra
 
 		/// <summary>
 		/// 批注方式：true（默认）= 使用 PPTServiceUltra.Ink 里的原版桌面批注白板窗口
-		/// （压感软笔 / 手势橡皮，独立透明窗口、鼠标模式穿透、逐页笔迹），适配希沃设备；
+		/// （压感软笔 / 手势橡皮，独立透明窗口、鼠标模式穿透、逐页笔迹），适配该类设备；
 		/// false = 使用 Office / WPS 原生批注。
 		/// </summary>
 		public bool UseSelfAnnotation { get; set; }

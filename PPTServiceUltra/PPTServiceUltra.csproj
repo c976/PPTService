@@ -107,14 +107,14 @@
       <Project>{38F2D216-F5C7-5F20-ABD8-36A62CDEE9BA}</Project>
       <Name>PPTServiceUltra.Collection</Name>
     </ProjectReference>
-    <!-- 希沃硬件实现是可选插件：只参与构建与部署，不产生编译期程序集引用；
+    <!-- 硬件实现是可选插件：只参与构建与部署，不产生编译期程序集引用；
          删除 PPTServiceUltra.Ink.Hardware.dll 后主程序不加载它，批注功能照常。 -->
     <ProjectReference Include="..\PPTServiceUltra.Ink.Hardware\PPTServiceUltra.Ink.Hardware.csproj">
       <Project>{DDCC661F-DAB5-4184-BE27-C94FB4F9781C}</Project>
       <Name>PPTServiceUltra.Ink.Hardware</Name>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
     </ProjectReference>
-    <!-- 希沃 MCU 硬件实现也是可选插件：主程序只保留 McuService 门面并反射调用它，
+    <!-- MCU 硬件实现也是可选插件：主程序只保留 McuService 门面并反射调用它，
          删除 PPTServiceUltra.Hardware.dll 后硬件命令全部安全降级为 false / 不操作。 -->
     <ProjectReference Include="..\PPTServiceUltra.Hardware\PPTServiceUltra.Hardware.csproj">
       <Project>{50A1F480-742F-470E-A237-61F55393193D}</Project>

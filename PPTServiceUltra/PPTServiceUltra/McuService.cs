@@ -4,7 +4,7 @@ using System.Reflection;
 namespace PPTServiceUltra
 {
 	/// <summary>
-	/// 希沃 MCU 硬件调用的保留门面：方法名与返回值语义保持原样，
+	/// MCU 硬件调用的保留门面：方法名与返回值语义保持原样，
 	/// 真正的 USB/HID 实现已拆到可选插件 PPTServiceUltra.Hardware.dll 中（命名空间 PPTServiceUltra.Hardware）。
 	/// 插件不存在、加载失败或调用异常时一律返回默认 false，等同于「不做实际操作」。
 	/// </summary>

@@ -5,8 +5,8 @@ using SmartPenDevice = PPTServiceUltra.Paint.Inks.Hardware.SmartPen.SmartPen;
 namespace PPTServiceUltra.Paint.Inks.Hardware
 {
 	/// <summary>
-	/// 希沃硬件程序集的注册入口。Core 的 HardwareServices 在首次访问时通过反射调用
-	/// RegisterAll()，把专有实现注给 Ink 本体。本类只在希沃硬件程序集内存在。
+	/// 硬件程序集的注册入口。Core 的 HardwareServices 在首次访问时通过反射调用
+	/// RegisterAll()，把专有实现注给 Ink 本体。本类只在硬件程序集内存在。
 	/// </summary>
 	public static class HardwareRegistration
 	{

@@ -137,7 +137,7 @@ namespace PPTServiceUltra
 
 			// 【分分辨率处理，两地都有实机验证，别再统一口径】
 			//
-			// 4K（>=3800 DIP，希沃那台 3840×2160）：走**历史验证过的逻辑**
+			// 4K（>=3800 DIP，该 3840×2160 设备）：走**历史验证过的逻辑**
 			//   —— 截图矩形直接用 SystemParameters.VirtualScreen*。
 			//   原因：那台设备 DPI 虚拟化下 GetSystemMetrics/Screen.Bounds 会报虚胖的
 			//   4800×2700，真实屏幕只有 3840；拿 4800 去 BitBlt 会抓到屏幕外 → 右下黑边
@@ -179,7 +179,7 @@ namespace PPTServiceUltra
 
 		/// <summary>
 		/// 是否 4K 及以上显示器。阈值 3800 与项目 Adaptive3800 工具栏档位一致：
-		/// 3840×2160 走历史 SystemParameters 截图逻辑（希沃设备不能回归黑边），
+		/// 3840×2160 走历史 SystemParameters 截图逻辑（该设备不能回归黑边），
 		/// 1920×1080 等走 DESKTOPHORZRES 物理像素逻辑。
 		/// </summary>
 		private static bool IsFourKDisplay()
@@ -211,7 +211,7 @@ namespace PPTServiceUltra
 			//
 			// SystemParameters.VirtualScreen* 是 WPF 自己的 DIP 值，两地都已验证：
 			//   - 用户机 1920x1080@125%（DPI 不感知）：报 1536x864 DIP → 渲染成 1920x1080 物理，铺满；
-			//   - 希沃 4K@100%（虚拟化虚胖）：报 3840x2160 DIP → 渲染成 3840x2160 物理，铺满、无黑边。
+			//   - 4K@100%（虚拟化虚胖）：报 3840x2160 DIP → 渲染成 3840x2160 物理，铺满、无黑边。
 			// 这是 2026-11-20 诊断日志定下的口径（截图/铺屏都用 SystemParameters，
 			// 绝不用 Screen.Bounds / TransformToDevice，否则黑边与配额崩溃回归）。
 			Rectangle dipBounds = new Rectangle(

@@ -939,7 +939,7 @@ namespace PPTServiceUltra
 			{
 				return false;
 			}
-			// 参照 Pinco / COM增强通道：Application 对象本身就要接受下来，
+			// 参照 COM增强通道：Application 对象本身就要接受下来，
 			// 放映状态另外用 SlideShowWindows 判定。
 			// 之前要求 ActivePresentation 非空，WPS 空壳对象被直接拒绝 →
 			// 永远绑不上 → 页码恒为 1/1。

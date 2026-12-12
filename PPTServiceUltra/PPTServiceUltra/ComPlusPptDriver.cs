@@ -243,14 +243,14 @@ namespace PPTServiceUltra
 
 		private void PollOnceCore()
 		{
-			// 参照 Pinco：每次都重新取 Application，不长期持有缓存的 RCW。
+			// 参照同类实现：每次都重新取 Application，不长期持有缓存的 RCW。
 			// 原因：本机 COM 损坏时，早先缓存的 RCW 会因共享身份计数被提前释放，
 			// 后续再访问同一对象会报"COM 对象已分离"→ 放映窗口永远取不到、
-			// 工具栏不显示。现取现用与 Pinco 行为一致，也不会被脏 RCW 拖累。
+			// 工具栏不显示。现取现用与同类实现行为一致，也不会被脏 RCW 拖累。
 			_apps.Clear();
 			BindApplications();
 
-			// 参照 Pinco：Office 与 WPS 各自独立持有 dispatch，放映状态以
+			// 参照同类实现：Office 与 WPS 各自独立持有 dispatch，放映状态以
 			// SlideShowWindows 为准。谁有放映窗口就用谁，避免绑错应用。
 			object activeApp = null;
 			object window = null;
@@ -268,7 +268,7 @@ namespace PPTServiceUltra
 			}
 			if (activeApp == null || window == null)
 			{
-				// COM 拿不到放映窗口时（Pinco 同款兜底），用本通道自建的窗口查找兜住显示，
+				// COM 拿不到放映窗口时（同款兜底），用本通道自建的窗口查找兜住显示，
 				// 页码仍是 1/1，但不会出现"COM增强通道完全没反应"的情况。
 				// 查找只认「放映特征标题」，并要求窗口属于演示程序进程：
 				// 公共检测的「接近全屏 + 有 Owner」判据会把最大化的编辑窗口
@@ -395,7 +395,7 @@ namespace PPTServiceUltra
 
 
 		/// <summary>
-		/// 参照 Pinco：逐个尝试 ProgID / CLSID 拿已运行的 Application，
+		/// 参照同类实现：逐个尝试 ProgID / CLSID 拿已运行的 Application，
 		/// 全部保留而不是命中一个就停。
 		/// </summary>
 		private void BindApplications()
@@ -446,7 +446,7 @@ namespace PPTServiceUltra
 				bool isWps = text.StartsWith("44720441", StringComparison.OrdinalIgnoreCase);
 				object app = GetActiveObjectByClsid(clsid);
 				AcceptApplication(app, isWps);
-				// 参照 Pinco：只用 GetActiveObject 拿已运行的实例，
+				// 参照同类实现：只用 GetActiveObject 拿已运行的实例，
 				// 从不 CoCreateInstance——凭空创建会拉起一个空的 WPS/PowerPoint 进程，
 				// 既不解决本机 COM 事件不触发的问题，还会干扰进程判定。
 			}
@@ -471,7 +471,7 @@ namespace PPTServiceUltra
 					GetStringProperty(app, "Name") + " version=" + GetStringProperty(app, "Version"));
 				return;
 			}
-			// 参照 Pinco：Application 对象本身就要缓存下来，放映状态另外用
+			// 参照同类实现：Application 对象本身就要缓存下来，放映状态另外用
 			// SlideShowWindows 判定。WPS 空壳对象里 ActivePresentation 可能为空，
 			// 如果这里一并拒绝，就永远绑不上，表现为"COM增强通道完全没反应"。
 			if (ContainsSameApp(app))
@@ -581,7 +581,7 @@ namespace PPTServiceUltra
 			}
 			// 不释放中间 RCW：它们与 Application 的 RCW 共享 COM 身份，
 			// 提前 Release 会出现"COM 对象已分离"。
-			// 参照 Pinco 的 CheckOpenStatus：只认 SlideShowWindows.Count > 0，
+			// 参照同类实现的 CheckOpenStatus：只认 SlideShowWindows.Count > 0，
 			// 不再校验页码——本机 COM 损坏时 View/Presentation 都可能读不到，
 			// 加了校验反而把真正的放映窗口判成无效，工具栏就不显示。
 			return GetIndexedProperty(windows, "Item", 1);
@@ -639,7 +639,7 @@ namespace PPTServiceUltra
 		private static int GetCurrentShowPosition(object window)
 		{
 			object view = GetProperty(window, "View");
-			// 与 Pinco / ClassroomAnnotation 一致：优先 View.Slide.SlideIndex，
+			// 与同类实现一致：优先 View.Slide.SlideIndex，
 			// WPS 对 View.CurrentShowPosition 的支持并不稳定。
 			object slide = GetProperty(view, "Slide");
 			int page = ToInt(GetProperty(slide, "SlideIndex"));
@@ -1052,7 +1052,7 @@ namespace PPTServiceUltra
 
 		private void ReleaseBinding()
 		{
-			// 参照 Pinco：不释放这些反射取出的 RCW。
+			// 参照同类实现：不释放这些反射取出的 RCW。
 			// _slideShowWindow / _presentation / _apps 里的对象都是通过
 			// Application 反射取出的，与 Application 的 RCW 共享 COM 身份计数。
 			// 提前 Release 会让后续再取同一对象报"COM 对象已分离"，
