@@ -301,6 +301,24 @@ namespace PPTServiceUltra
 
 		public void _pptOperatorShowBegin(object sender, EventArgs e)
 		{
+			// 显示态（Show + Opacity）先行，且用独立 try 保护：
+			// 本方法有两个订阅者（MainWindow 自身 + ViewHelper.Instance_ShowBegin 的
+			// 「窗口已存在只刷新」分支），放映开始时常被调用两次；外层 TryCatchAction
+			// 会吞掉任何一步的异常。此前 UpdateWindowRect / ApplyPageTurningLayout /
+			// ResetToolbarCollapsedState 都排在 Show 之前，任一抛异常（放映刚启动时
+			// 放映窗口 HWND 无效、或控件正被另一条路径搬移/重建）都会让 Show/Opacity
+			// 被跳过 —— 表现为「PPT_ShowBegin 埋点有、AnalyzePpt 也跑了，但工具栏不显示」。
+			// 把显示态提到最前并单独兜底，保证无论后续哪一步失败，工具栏至少先可见。
+			SyntacticSugar.TryCatchAction(() =>
+			{
+				SyntacticSugar.CurrentDispatcherInvoke(() =>
+				{
+					IsExiting = false;
+					Show();
+					Opacity = 1.0;
+				});
+			});
+
 			SyntacticSugar.TryCatchAction(() =>
 			{
 				WindowStateHelper.UpdateWindowRect(this);
@@ -321,14 +339,6 @@ namespace PPTServiceUltra
 					ApplyPageTurningLayout();
 					ResetToolbarCollapsedState();
 					_releaseTimer?.Stop();
-					Show();
-					// 显示态先行：XAML 初始 Opacity="0"，必须尽早置 1。
-					// 下面 SetPageIndex / ShowRangeType 等会访问 COM，放映刚启动时
-					// 可能被 RPC_E_CALL_REJECTED 拒绝而抛异常；整个回调只在更外层的
-					// TryCatchAction 里兜底，若 Opacity 排在后面，异常会让它停在 0
-					// ——表现为「放 PPT 后工具栏不显示，右键一下（COM 通了）才出现」。
-					IsExiting = false;
-					Opacity = 1.0;
 					// 不再 Activate() 抢前台：把焦点留给 PPT 放映窗口，翻页笔 / 方向键
 					// 由 PowerPoint 原生处理（debug 由模拟放映窗口处理），也不会把用户
 					// 刚打开的第三方窗口焦点顶掉。z 序改由 Owner 关系保证「只在 PPT 之上」。

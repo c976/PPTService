@@ -70,10 +70,22 @@ namespace PPTServiceUltra
 			// 改为常驻订阅 + 下面的「窗口已存在只刷新」判重，既能防重复创建，也能自愈重试。
 			SyntacticSugar.CurrentDispatcherInvoke(() =>
 			{
-				// 防御性兜底：窗口已存在时只刷新它，绝不创建第二份工具栏实例。
+				// MainWindow 一旦创建就常驻并在构造函数里订阅了 ShowBegin，
+				// 放映结束时只 Opacity=0 不销毁、也不退订。因此：
+				// - 「已存在」时它自己会收到本次 ShowBegin 并完整处理；这里若再调一次
+				//   _pptOperatorShowBegin，会导致 ApplyPageTurningLayout 搬控件、
+				//   AnalyzePpt 重建缩略图被执行两遍，两次调用竞争正是「埋点成对、
+				//   偶发工具栏不显示」的来源。这里只做显示态兜底刷新即可。
+				// - 「首次创建」时本次 ShowBegin 发生在构造之前，新窗口收不到，
+				//   必须手动调一次完整初始化。
 				if (MainWindow != null)
 				{
-					MainWindow._pptOperatorShowBegin(null, null);
+					SyntacticSugar.TryCatchAction(() =>
+					{
+						MainWindow.IsExiting = false;
+						MainWindow.Show();
+						MainWindow.Opacity = 1.0;
+					});
 					return;
 				}
 				LoadingScreen<LoadingView>.Current = new LoadingScreen<LoadingView>();
