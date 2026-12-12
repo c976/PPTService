@@ -1435,18 +1435,9 @@ namespace PPTServiceUltra
 
 		private void MainWindow_KeyDown(object sender, KeyEventArgs e)
 		{
-			if (e.Key == Key.Escape)
-			{
-				PptOperator.Instance.Exit();
-			}
-			if (e.Key == Key.Prior || e.Key == Key.Left || e.Key == Key.Up)
-			{
-				PptOperator.Instance.PreviousPage();
-			}
-			if (e.Key == Key.Next || e.Key == Key.Right || e.Key == Key.Down)
-			{
-				PptOperator.Instance.NextPage();
-			}
+			// 翻页/退出键统一由 AnnotationController 转发；独立批注窗口拿到焦点时
+			// 也调用同一个方法，避免「批注模式下键盘翻页失效」（见 HandleKeyDown）。
+			AnnotationController.HandleKeyDown(e.Key);
 		}
 
 		private void SlideListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

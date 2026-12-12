@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 
@@ -224,6 +225,29 @@ namespace PPTServiceUltra
 				}
 				catch { }
 				_annotationWindow.Hide();
+			}
+		}
+
+		/// <summary>
+		/// 放映中的键盘翻页转发（ESC 退出、PgUp/←/↑ 上一页、PgDn/→/↓ 下一页）。
+		/// 原来只挂在 MainWindow 的 MainWindow_KeyDown 上；独立批注窗口模式下，
+		/// 笔/橡皮焦点常被独立窗口或 InkBoard 抢走，MainWindow 收不到按键 → 翻页失效。
+		/// 现在 MainWindow 与独立批注窗口都调用本方法，谁拿到焦点都能转发。
+		/// </summary>
+		public static void HandleKeyDown(Key key)
+		{
+			if (key == Key.Escape)
+			{
+				PptOperator.Instance.Exit();
+				return;
+			}
+			if (key == Key.Prior || key == Key.Left || key == Key.Up)
+			{
+				PptOperator.Instance.PreviousPage();
+			}
+			else if (key == Key.Next || key == Key.Right || key == Key.Down)
+			{
+				PptOperator.Instance.NextPage();
 			}
 		}
 

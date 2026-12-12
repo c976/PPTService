@@ -29,6 +29,10 @@ namespace PPTServiceUltra
 			// 不全局置顶：否则会盖住工具栏 MainWindow。用 SetWindowPos 显式控制 z 序。
 			Topmost = false;
 			ShowInTaskbar = false;
+			// 独立窗口拿到键盘焦点时（笔/橡皮模式下焦点常被窗口或 InkBoard 抢走），
+			// MainWindow 的 MainWindow_KeyDown 收不到按键 —— 原来翻页键只在那里转发。
+			// 这里复用同一个转发方法，保证批注模式下键盘翻页/ESC 退出不失效。
+			PreviewKeyDown += (s, e) => AnnotationController.HandleKeyDown(e.Key);
 			// 笔/橡皮模式下本窗口整窗捕获输入，滚轮到不了 PPT，手动转发为翻页。
 			PreviewMouseWheel += (s, e) =>
 			{
