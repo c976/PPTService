@@ -46,6 +46,13 @@ namespace PPTServiceUltra
 		private static readonly Brush CaptureBackground = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
 
 		/// <summary>
+		/// 【实验开关，勿提交】独立窗口模式：批注 Board 挂在独立 DesktopBoardWindow 上，
+		/// 输入命中由窗口的 WS_EX_TRANSPARENT（HitThrough/NotHitThrough）控制，
+		/// Board 自身一律保持纯 Transparent，不再用 alpha=1 背景捕获。
+		/// </summary>
+		public static readonly bool UseIndependentBoardWindow = true;
+
+		/// <summary>
 		/// 笔 / 橡皮模式是否用 alpha=1 背景来捕获输入。
 		/// MainWindow 是全透明覆盖在 PPT 之上的分层窗口，必须为 true；
 		/// 板中板有白色不透明底板（InkCanvasBorder），像素 alpha 已为 255，
@@ -80,6 +87,14 @@ namespace PPTServiceUltra
 
 		public void GotoSelect()
 		{
+			if (UseIndependentBoardWindow)
+			{
+				// 独立窗口模式：Board 常驻纯透明且可命中，穿透与否由宿主窗口的
+				// SetTransparentHitThrough / NotHitThrough 决定（见 AnnotationController）。
+				InkBoard.IsHitTestVisible = true;
+				InkBoard.Background = Brushes.Transparent;
+				return;
+			}
 			// 鼠标（选择）模式：Board 不命中，点击穿透到下方 PPT（工具栏按钮仍在其上可点）。
 			// 分层窗口 alpha=0 像素默认穿透，等效于原版 WS_EX_TRANSPARENT 穿透；
 			// 选择模式下不应在 Board 上捕获任何输入。
@@ -100,6 +115,12 @@ namespace PPTServiceUltra
 			// + 8 点渐变笔锋），笔迹粗细均匀圆润，对齐用户对比图的 net6 效果。
 			// 回退：_legacyPenMode（原 PPT 硬笔管线，偏细），改下一行即可。
 			InkBoard.Mode = _softPenMode;
+			if (UseIndependentBoardWindow)
+			{
+				InkBoard.IsHitTestVisible = true;
+				InkBoard.Background = Brushes.Transparent;
+				return;
+			}
 			// 笔模式：MainWindow 场景用 alpha=1 背景让分层窗口在该区域捕获输入
 			// （视觉仍近乎透明，PPT 可见）；板中板有白底，保持纯透明即可。
 			// 触摸 / 压感笔 / 橡皮 / 鼠标均可落到 Board 的笔迹管线。
@@ -110,6 +131,12 @@ namespace PPTServiceUltra
 		public void GotoEraser()
 		{
 			InkBoard.Mode = _modesProvider.EraserMode;
+			if (UseIndependentBoardWindow)
+			{
+				InkBoard.IsHitTestVisible = true;
+				InkBoard.Background = Brushes.Transparent;
+				return;
+			}
 			// 橡皮模式：与笔模式同理，共享同一条 DynamicRenderer 管线。
 			InkBoard.IsHitTestVisible = true;
 			InkBoard.Background = WritingBackground;

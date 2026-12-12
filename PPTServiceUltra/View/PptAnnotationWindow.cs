@@ -1,0 +1,159 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using PPTServiceUltra.Paint.DesktopMode;
+using PPTServiceUltra.Paint.Framework;
+
+namespace PPTServiceUltra
+{
+	/// <summary>
+	/// 【实验版，勿提交】独立透明批注窗口。
+	/// 继承 PPTServiceUltra.Ink 里现成的 DesktopBoardWindow（= 希沃桌面批注的
+	/// PerformanceDesktopTransparentWindow + Board 组合），DWM 开启时用
+	/// WindowChrome + WS_EX_LAYERED 纯透明背景，靠 WS_EX_TRANSPARENT 位切换命中：
+	/// - 鼠标模式 SetTransparentHitThrough()（整窗穿透到 PPT）；
+	/// - 笔/橡皮 SetTransparentNotHitThrough()（整窗捕获输入写字）。
+	/// 与工具栏 MainWindow 分离，故窗口级穿透不会误伤工具栏按钮。
+	/// </summary>
+	internal class PptAnnotationWindow : DesktopBoardWindow
+	{
+		private bool _positioned;
+		private bool _allowClose;
+
+		/// <summary>窗口被程序主动关闭（放映结束/重置）而非用户 Alt+F4 时通知控制器清空引用。</summary>
+		public event EventHandler WindowClosed;
+
+		public PptAnnotationWindow()
+		{
+			// 不全局置顶：否则会盖住工具栏 MainWindow。用 SetWindowPos 显式控制 z 序。
+			Topmost = false;
+			ShowInTaskbar = false;
+			// 笔/橡皮模式下本窗口整窗捕获输入，滚轮到不了 PPT，手动转发为翻页。
+			PreviewMouseWheel += (s, e) =>
+			{
+				if (PptOperator.Instance == null || !PptOperator.Instance.IsShowing) return;
+				if (e.Delta > 0) PptOperator.Instance.PreviousPage();
+				else if (e.Delta < 0) PptOperator.Instance.NextPage();
+				e.Handled = true;
+			};
+			// 关闭保护：Alt+F4 / 系统菜单关闭都不允许（与 MainWindow 一致）；
+			// 只有程序主动调 CloseForController() 才放行。
+			Closing += (s, e) => { if (!_allowClose) e.Cancel = true; };
+			SourceInitialized += (s, e) =>
+			{
+				IntPtr hwnd = new WindowInteropHelper(this).Handle;
+				if (hwnd == IntPtr.Zero) return;
+				HwndSource src = HwndSource.FromHwnd(hwnd);
+				if (src != null)
+				{
+					src.AddHook(delegate(IntPtr h, int msg, IntPtr wp, IntPtr lp, ref bool handled)
+					{
+						if (msg == 0x0010 /*WM_CLOSE*/||
+							(msg == 0x0112 /*WM_SYSCOMMAND*/ && (wp.ToInt32() & 0xFFF0) == 0xF060 /*SC_CLOSE*/))
+						{
+							if (!_allowClose) { handled = true; return IntPtr.Zero; }
+						}
+						return IntPtr.Zero;
+					});
+				}
+			};
+		}
+
+		/// <summary>程序主动关闭（放映结束/重置）时放行并通知控制器。</summary>
+		public void CloseForController()
+		{
+			_allowClose = true;
+			Close();
+		}
+
+		/// <summary>把窗口 Owner 设为 PPT 放映窗口，使其附着在放映窗口之上。</summary>
+		public void AttachToSlideShow()
+		{
+			if (PptOperator.Instance == null)
+			{
+				return;
+			}
+			IntPtr hwnd = PptOperator.Instance.SlideShowWindowIntPtr;
+			if (hwnd == IntPtr.Zero)
+			{
+				return;
+			}
+			try
+			{
+				WindowInteropHelper helper = new WindowInteropHelper(this);
+				helper.EnsureHandle();
+				helper.Owner = hwnd;
+			}
+			catch (Exception ex)
+			{
+				Log.WriteError("PptAnnotationWindow.AttachToSlideShow: " + ex.Message);
+			}
+		}
+
+		/// <summary>跟随 PPT 放映窗口的位置与大小（与 MainWindow.UpdateWindowRect 同算法）。</summary>
+		public void FollowSlideShowWindow()
+		{
+			if (PptOperator.Instance == null || !PptOperator.Instance.IsShowing)
+			{
+				return;
+			}
+			IntPtr hwnd = PptOperator.Instance.SlideShowWindowIntPtr;
+			if (hwnd == IntPtr.Zero)
+			{
+				return;
+			}
+			try
+			{
+				WindowRect rect;
+				WindowsApi.GetWindowRect(new HandleRef(this, hwnd), out rect);
+				double dpi = ScreenHelper.DpiFactor;
+				Left = rect.Left / dpi;
+				Top = rect.Top / dpi;
+				Width = (rect.Right - rect.Left) / dpi;
+				Height = (rect.Bottom - rect.Top) / dpi;
+				_positioned = true;
+			}
+			catch (Exception ex)
+			{
+				Log.WriteError("PptAnnotationWindow.FollowSlideShowWindow: " + ex.Message);
+			}
+		}
+
+		public bool IsPositioned { get { return _positioned; } }
+
+		/// <summary>
+		/// 把批注窗口压到工具栏 MainWindow 之下（期望 z 序：放映 &lt; 批注 &lt; 工具栏）。
+		/// SetWindowPos 的 hWndInsertAfter=工具栏HWND 表示插到它后面（下面）。
+		/// </summary>
+		public void PlaceBelowToolbar(IntPtr toolbarHwnd)
+		{
+			if (toolbarHwnd == IntPtr.Zero) return;
+			try
+			{
+				IntPtr hwnd = new WindowInteropHelper(this).Handle;
+				if (hwnd == IntPtr.Zero) return;
+				// SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOOWNERZORDER
+				WindowsApi.SetWindowPos(hwnd, toolbarHwnd, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
+			}
+			catch (Exception ex)
+			{
+				Log.WriteError("PptAnnotationWindow.PlaceBelowToolbar: " + ex.Message);
+			}
+		}
+
+		// 只用基类的窗口级命中切换；Board 的 Mode 由 AnnotationController 里的
+		// _board.GotoXxx() 设置（挂进来的 Board 是 _board.InkBoard，不是基类自己 new 的）。
+		public void SetPenetration(bool penetrate)
+		{
+			if (penetrate)
+			{
+				SetTransparentHitThrough();       // 鼠标模式：整窗穿透到 PPT
+			}
+			else
+			{
+				SetTransparentNotHitThrough();    // 笔/橡皮：整窗捕获输入
+			}
+		}
+	}
+}

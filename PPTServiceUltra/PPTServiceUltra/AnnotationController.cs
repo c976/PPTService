@@ -33,6 +33,12 @@ namespace PPTServiceUltra
 
 		private static AnnotationBoard _board;
 		private static Window _toolbarWindow;
+
+		/// <summary>【实验，勿提交】独立透明批注窗口（用 WS_EX_TRANSPARENT 切换命中）。</summary>
+		private static PptAnnotationWindow _annotationWindow;
+
+		/// <summary>【实验开关，勿提交】独立窗口模式总开关，与 AnnotationBoard.UseIndependentBoardWindow 保持一致。</summary>
+		public static readonly bool UseIndependentBoardWindow = AnnotationBoard.UseIndependentBoardWindow;
 		private static int _currentPageIndex = 1;
 		private static Color _color = PenSettings.DefaultColor;
 		private static double _thickness = PenSettings.PenWeight;
@@ -144,10 +150,33 @@ namespace PPTServiceUltra
 				// SetEnabled(true) 时 EnsureBoard 因 _board 已存在直接返回，若挂层
 				// 还留在 EnsureBoard 里就永远不会补挂，表现为笔和橡皮完全写不出。
 				// 现在把挂层移到这里，放映时必定重新挂到新的 MainWindow。
-				MainWindow main = Toolbar;
-				if (main != null)
+				if (UseIndependentBoardWindow)
 				{
-					main.SetAnnotationLayer(_board.InkBoard);
+					// 【实验】独立窗口模式：Board 挂到独立透明窗口，工具栏 MainWindow 不含批注层。
+					if (_annotationWindow == null)
+					{
+						PptAnnotationWindow win = new PptAnnotationWindow();
+						// 用户/系统关闭窗口时清空引用，下次放映才能重建
+						// （已关闭的 Window.Show() 无效，否则表现为此后写不出笔迹）。
+						win.WindowClosed += delegate { _annotationWindow = null; };
+						_annotationWindow = win;
+						_annotationWindow.Content = _board.InkBoard;
+						// 只在首次创建时 Attach：重复 Attach 会抬高 z 序盖住工具栏。
+						_annotationWindow.AttachToSlideShow();
+					}
+					_annotationWindow.FollowSlideShowWindow();
+					if (!_annotationWindow.IsVisible)
+					{
+						_annotationWindow.Show();
+					}
+				}
+				else
+				{
+					MainWindow main = Toolbar;
+					if (main != null)
+					{
+						main.SetAnnotationLayer(_board.InkBoard);
+					}
 				}
 				_board.InkBoard.Visibility = Visibility.Visible;
 				_board.GoToSlide(_currentPageIndex - 1);
@@ -157,8 +186,35 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>放映结束只隐藏批注层，不改变用户的批注方式配置。</summary>
+		/// <summary>【实验】独立窗口模式：让独立批注窗口跟随放映窗口位置（由 MainWindow tick 调用）。</summary>
+		public static void UpdateIndependentBoardWindowPosition()
+		{
+			if (UseIndependentBoardWindow && _annotationWindow != null)
+			{
+				_annotationWindow.FollowSlideShowWindow();
+				if (_toolbarWindow != null)
+				{
+					IntPtr toolbarHwnd = new WindowInteropHelper(_toolbarWindow).Handle;
+					_annotationWindow.PlaceBelowToolbar(toolbarHwnd);
+				}
+			}
+		}
+
 		public static void Hide()
 		{
+			if (UseIndependentBoardWindow)
+			{
+				// 【实验】独立窗口模式：结束放映时就清掉本场批注，
+				// 而不是留到下次放映 SetEnabled → Reset 才清。
+				if (_board != null)
+				{
+					_board.CleanInk();
+				}
+				if (_annotationWindow != null)
+				{
+					_annotationWindow.Hide();
+				}
+			}
 			if (_board != null && _board.InkBoard != null)
 			{
 				_board.InkBoard.Visibility = Visibility.Collapsed;
@@ -202,6 +258,11 @@ namespace PPTServiceUltra
 				}
 				_board = null;
 			}
+			if (_annotationWindow != null)
+			{
+				_annotationWindow.CloseForController();
+				_annotationWindow = null;
+			}
 		}
 
 		private static Mode? _lastFocusMode;
@@ -217,6 +278,12 @@ namespace PPTServiceUltra
 			if (_board == null)
 			{
 				return;
+			}
+			// 【实验独立窗口模式】顺序与 DesktopBoardWindow 一致：先切窗口命中态，
+			// 再切 Board 内容。否则中间有一帧「窗口仍捕获但内容已变」导致批注闪烁。
+			if (UseIndependentBoardWindow && _annotationWindow != null)
+			{
+				_annotationWindow.SetPenetration(mode == Mode.Mouse);
 			}
 			if (mode == Mode.Mouse)
 			{

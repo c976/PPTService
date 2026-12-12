@@ -278,6 +278,7 @@
       <DependentUpon>SettingsWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="View\AnnotationBoard.cs" />
+    <Compile Include="View\PptAnnotationWindow.cs" />
     <Compile Include="View\MouseEnabledPenWritingMode.cs" />
     <Compile Include="View\DebugSlideWindow.cs" />
     <Compile Include="View\InkBoardStyleFallback.cs" />
