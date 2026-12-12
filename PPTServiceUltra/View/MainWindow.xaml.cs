@@ -391,10 +391,9 @@ namespace PPTServiceUltra
 					// 之前是先 TryComAction 读 CurrentShowPosition 再 SetPageIndex，
 					// COM 未就绪时读失败被吞掉 → _currentPageIndex 保持上一场旧值 →
 					// SetPageIndex 显示旧页码（用户实测「重置没成功、2~3s 后才正常」）。
-					// 现在先强制显示 1/1（分母也重置）兜底，读到有效页码再覆盖；
-					// 读不到就稳定停在 1/1，不留上一场的旧页码/旧总页数。
+					// 现在先显示 1 兜底，读到有效页码再覆盖；读不到就稳定停在 1。
 					_currentPageIndex = 1;
-					SetPageIndex(1, true);
+					SetPageIndex(1);
 					SyntacticSugar.TryComAction(() =>
 					{
 						int page = PptOperator.Instance.CurrentShowPosition;
@@ -693,10 +692,7 @@ namespace PPTServiceUltra
 				// 之前整个方法在 _isAnalyzing=true 时直接 return，导致缩略图导出期间
 				// （页数多时要几秒）页码一直停在上一场，用户要手动点缩略图才更新。
 				int total = PptOperator.Instance.SlidesCount;
-				// 【临时诊断】强制 1 页时禁止按真实页数重建列表（否则又变回 196 项）。
-				bool rebuild = !PptAnalyzer.ForceOneThumbnailForTest && !_isAnalyzing &&
-					total > 1 && SlideItems != null && SlideItems.Count < total;
-				if (rebuild)
+				if (!_isAnalyzing && total > 1 && SlideItems != null && SlideItems.Count < total)
 				{
 					InitListBoxItem();
 				}
@@ -858,7 +854,6 @@ namespace PPTServiceUltra
 				// 用空路径列表建列表：CreateSlideItem 对 null 路径只记占位图、不解码，
 				// 后台导出完成后 UpdateListBoxItem 会把对应页替换为真实缩略图。
 				int total = PptOperator.Instance.SlidesCount;
-				if (PptAnalyzer.ForceOneThumbnailForTest) total = 1;  // 【临时诊断】
 				var placeholders = new List<string>();
 				for (int i = 0; i < total; i++)
 				{
@@ -1024,7 +1019,7 @@ namespace PPTServiceUltra
 			ViewHelper.RightBottomArea.IsHitTestVisible = true;
 		}
 
-		private void SetPageIndex(int index, bool forceTotalOne = false)
+		private void SetPageIndex(int index)
 		{
 			if (index <= 0)
 			{
@@ -1034,9 +1029,7 @@ namespace PPTServiceUltra
 			{
 				index += PptOperator.Instance.StartingSlide - 1;
 			}
-			// 放映开始先用 1/1 兜底（分母也强制为 1），读到 COM 真实页码再正常显示。
-			int total = forceTotalOne ? 1 : PptOperator.Instance.SlidesCount;
-			string text = ((PptOperator.Instance.ShowRangeType == PpSlideShowRangeType.ppShowNamedSlideShow) ? $"{index}" : $"{index}/{total}");
+			string text = ((PptOperator.Instance.ShowRangeType == PpSlideShowRangeType.ppShowNamedSlideShow) ? $"{index}" : $"{index}/{PptOperator.Instance.SlidesCount}");
 			ViewHelper.LeftArea.LeftSlideIndexTextBlock.Text = text;
 			ViewHelper.RightArea.RightSlideIndexTextBlock.Text = text;
 			ViewHelper.LeftBottomArea.LeftSlideIndexTextBlock.Text = text;

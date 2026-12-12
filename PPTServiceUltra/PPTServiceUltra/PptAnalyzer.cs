@@ -31,13 +31,6 @@ namespace PPTServiceUltra
 
 		private static bool _isBreakExportAsync;
 
-		/// <summary>
-		/// 【临时诊断开关，测完删除】强制缩略图列表与后台导出都只处理 1 页。
-		/// 用于定位「196 页 PPT 书写卡顿」是否由缩略图管线（导出/逐页回UI/解码）引起：
-		/// 置 true 后若书写流畅 → 卡在缩略图；仍卡 → 卡在窗口/其它路径。
-		/// </summary>
-		public static readonly bool ForceOneThumbnailForTest = true;
-
 		public static string ThumbnailFilePath;
 
 		public static double ThumbnailRate = 1.7;
@@ -170,7 +163,6 @@ namespace PPTServiceUltra
 						return;
 					}
 					int total = PptOperator.Instance.SlidesCount;
-					if (ForceOneThumbnailForTest) total = 1;  // 【临时诊断】
 					string path = PptOperator.Instance.PptFilePath;
 					int center = Math.Min(Math.Max(CurrentShowPosition, 1), total);
 					// 先导出当前页，再交替向前后扩展；每页完成立即回 UI 替换。
@@ -244,7 +236,6 @@ namespace PPTServiceUltra
 		/// </summary>
 		public static void EnsureThumbnailsInRange(int center, int range)
 		{
-			if (ForceOneThumbnailForTest) return;  // 【临时诊断】屏蔽按需补导
 			if (!PptOperator.Instance.IsShowing)
 			{
 				return;
