@@ -38,6 +38,13 @@ namespace PPTServiceUltra
 		private static double _thickness = PenSettings.PenWeight;
 		private static Mode _currentMode = Mode.Mouse;
 
+		/// <summary>
+		/// 实验开关：鼠标模式给工具栏挂 WS_EX_NOACTIVATE（点击不激活、不抢 PPT 前台），
+		/// 笔 / 橡皮模式移除，让工具栏能持有焦点以防横滑被 PPT 当成翻页手势。
+		/// false = 完全回退到旧行为（只用 SetForegroundWindow 切焦点）。
+		/// </summary>
+		public static readonly bool UseNoActivateByMode = true;
+
 		public static bool IsEnabled { get; private set; }
 
 		/// <summary>当前笔迹颜色（自实现批注的真值来源；Office 指针类型为 None 时 PptOperator.PointerColor 不可信）。</summary>
@@ -68,6 +75,14 @@ namespace PPTServiceUltra
 			{
 				return;
 			}
+			// 按当前模式初始化 NOACTIVATE 状态：放映开始默认是鼠标模式，
+			// 若不在挂接时设置，窗口会一直处于「可激活」状态直到用户第一次切模式。
+			try
+			{
+				SetNoActivateForMode(_currentMode == Mode.Mouse,
+					new WindowInteropHelper(_toolbarWindow).Handle);
+			}
+			catch { }
 			_toolbarWindow.Closed += delegate { Close(); };
 			try
 			{
@@ -165,6 +180,15 @@ namespace PPTServiceUltra
 			{
 				_board.GotoSelect();
 			}
+			// 回到鼠标模式：恢复 NOACTIVATE，避免窗口停留在可激活态抢焦点。
+			if (_toolbarWindow != null)
+			{
+				try
+				{
+					SetNoActivateForMode(true, new WindowInteropHelper(_toolbarWindow).Handle);
+				}
+				catch { }
+			}
 		}
 
 		public static void Close()
@@ -210,6 +234,38 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
+		/// 按模式动态切换工具栏的 WS_EX_NOACTIVATE：
+		/// - 鼠标模式：挂上，点工具栏不会把窗口激活到 PPT 前面，PPT 保持前台、原生翻页正常；
+		/// - 笔 / 橡皮：移除，让工具栏能被 SetForegroundWindow 激活持有焦点，防横滑误翻页。
+		/// 用 SWP_FRAMECHANGED 令样式立即生效；NOACTIVATE 位避免本次调用改变激活态。
+		/// </summary>
+		private static void SetNoActivateForMode(bool noActivate, IntPtr hwnd)
+		{
+			if (!UseNoActivateByMode || hwnd == IntPtr.Zero)
+			{
+				return;
+			}
+			try
+			{
+				uint exStyle = WindowsApi.GetWindowLong(hwnd, WindowsApi.WindowFlags.GwlExstyle);
+				uint newStyle = noActivate
+					? (exStyle | WindowsApi.WindowFlags.WsExNoActivate)
+					: (exStyle & ~WindowsApi.WindowFlags.WsExNoActivate);
+				if (newStyle == exStyle)
+				{
+					return;
+				}
+				WindowsApi.SetWindowLong(hwnd, WindowsApi.WindowFlags.GwlExstyle, newStyle);
+				// 0x0037 = NOSIZE|NOMOVE|NOZORDER|NOACTIVATE|FRAMECHANGED
+				WindowsApi.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0037);
+			}
+			catch (Exception ex)
+			{
+				Log.WriteError("SetNoActivateForMode failed: " + ex.Message);
+			}
+		}
+
+		/// <summary>
 		/// 让前台焦点跟随批注模式，解决「附着模式下手写横滑误触发 PowerPoint 翻页」：
 		/// PowerPoint 只在自己是前台活动窗口时才响应左右滑动翻页手势。
 		/// 笔 / 橡皮模式必须让批注窗口持有焦点，PPT 失焦后手写横滑就不会被它当成翻页；
@@ -233,7 +289,9 @@ namespace PPTServiceUltra
 				IntPtr hwnd = new WindowInteropHelper(_toolbarWindow).Handle;
 				if (mode == Mode.Mouse)
 				{
-					// 鼠标模式：焦点还给 PPT，PowerPoint 原生翻页照常。
+					// 鼠标模式：挂 NOACTIVATE，工具栏点按钮不激活到 PPT 前面；焦点还给 PPT，
+					// PowerPoint 原生翻页照常（方向键 / 翻页笔 / 横滑）。
+					SetNoActivateForMode(true, hwnd);
 					IntPtr ppt = PptOperator.Instance.SlideShowWindowIntPtr;
 					if (ppt != IntPtr.Zero)
 					{
@@ -242,8 +300,16 @@ namespace PPTServiceUltra
 				}
 				else if (hwnd != IntPtr.Zero)
 				{
-					// 笔 / 橡皮：批注窗口持有焦点，PPT 失焦 → 手写横滑不被识别成翻页手势。
+					// 笔 / 橡皮：先移除 NOACTIVATE，工具栏才能被激活持有焦点，
+					// PPT 失焦 → 手写横滑不被识别成翻页手势。
+					SetNoActivateForMode(false, hwnd);
 					WindowsApi.SetForegroundWindow(hwnd);
+					// 诊断：焦点是否真的落到工具栏（前台锁可能拒绝 SetForegroundWindow）。
+					IntPtr fg = WindowsApi.GetForegroundWindow();
+					if (fg != hwnd)
+					{
+						Log.WriteError("[FocusDiag] Pen/Eraser 切焦点失败: fg=" + fg + " hwnd=" + hwnd);
+					}
 					// SetForegroundWindow 只设「前台窗口」，不保证键盘焦点落在 WPF 窗口上。
 					// 若键盘焦点不在 MainWindow，MainWindow_KeyDown 收不到翻页键，
 					// 自实现批注下翻页笔/键盘翻页就失效（鼠标模式焦点在 PPT、走原生翻页故正常）。

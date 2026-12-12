@@ -130,6 +130,9 @@ namespace PPTServiceUltra
 			/// <summary>WS_EX_TOPMOST：全局置顶。批注层不再使用，否则会盖住用户其它窗口。</summary>
 			public const uint WsExTopmost = 8u;
 
+			/// <summary>WS_EX_NOACTIVATE：窗口不通过鼠标点击获得前台激活态（不抢 PPT 焦点）。</summary>
+			public const uint WsExNoActivate = 134217728u;
+
 			/// <summary>WM_SYSCOMMAND 的关闭命令（系统菜单 / 标题栏关闭 / 任务栏）。</summary>
 			public const int WmSysCommand = 274;
 
