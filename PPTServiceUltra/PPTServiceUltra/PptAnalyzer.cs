@@ -126,7 +126,7 @@ namespace PPTServiceUltra
 			{
 				_isBreakExportAsync = true;
 			}
-			// 放映结束 / 中断时也要停掉全量后台导出（含 5s 延迟等待期），
+			// 放映结束 / 中断时也要停掉全量后台导出（含 3s 延迟等待期），
 			// 否则它会在放映结束后继续调 COM 导出，或者下一场放映时旧线程还没退。
 			StopExportAllAsync();
 		}
@@ -141,7 +141,7 @@ namespace PPTServiceUltra
 		/// - 当前页优先（从 _currentPageIndex 向两边扩展），保证正在看的页最先出现。
 		/// 每场放映都全量重导（不按缓存跳过），保证编辑后重新放映能拿到新图。
 		/// </summary>
-		public static void StartExportAllAsync(int delayMilliseconds = 5000)
+		public static void StartExportAllAsync(int delayMilliseconds = 3000)
 		{
 			StopExportAllAsync();
 			_exportAllThread = new Thread(() =>
