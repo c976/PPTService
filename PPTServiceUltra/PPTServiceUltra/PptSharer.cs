@@ -114,18 +114,11 @@ namespace PPTServiceUltra
 				loadingView.Tip = "创建二维码中...";
 				loadingView.CancelAction = Cancel;
 			});
+			// 分享只在放映中触发：直接取后台正在导出的缩略图（缺的页现场补导），
+			// 不再对 PPT 文件做全文件 SHA、也不再全量重导一遍（900MB 文件会卡几秒）。
 			List<string> imageFiles;
-			if (!PptAnalyzer.FindAlreadyAnalyzedFiles(pptFilePath, out imageFiles))
-			{
-				PptAnalyzer.PptExportAllImages(pptFilePath, (double progress) =>
-				{
-					LoadingScreen<LoadingView>.Current.UsingLoadingThread((LoadingView loadingView) =>
-					{
-						_isAddExportTime = true;
-						loadingView.Progress = Convert.ToInt32(progress * 30.0);
-					});
-				}, out imageFiles);
-			}
+			PptAnalyzer.GetCurrentThumbnailsForShare(out imageFiles);
+			_isAddExportTime = false;   // 进度全部归上传阶段（导出不再单独占 30%）
 			if (!imageFiles.Any())
 			{
 				LoadingScreen<LoadingView>.Current.UsingLoadingThread((LoadingView loadingView) =>

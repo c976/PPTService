@@ -126,6 +126,9 @@ namespace PPTServiceUltra
 			{
 				_isBreakExportAsync = true;
 			}
+			// 放映结束 / 中断时也要停掉全量后台导出（含 5s 延迟等待期），
+			// 否则它会在放映结束后继续调 COM 导出，或者下一场放映时旧线程还没退。
+			StopExportAllAsync();
 		}
 
 		/// <summary>
@@ -138,13 +141,27 @@ namespace PPTServiceUltra
 		/// - 当前页优先（从 _currentPageIndex 向两边扩展），保证正在看的页最先出现。
 		/// 每场放映都全量重导（不按缓存跳过），保证编辑后重新放映能拿到新图。
 		/// </summary>
-		public static void StartExportAllAsync()
+		public static void StartExportAllAsync(int delayMilliseconds = 5000)
 		{
 			StopExportAllAsync();
 			_exportAllThread = new Thread(() =>
 			{
 				try
 				{
+					// 放映刚启动的头几秒是 COM 最忙的窗口（PPT 自己要加载视频、
+					// 建立放映画面），此时密集调 slide.Export 会让放映卡死。
+					// 延迟一段时间再开始导出，期间只等不碰 COM；用分段 Sleep
+					// 以便结束放映/重新开始时能立即中断。
+					int waited = 0;
+					while (waited < delayMilliseconds && !_isBreakExportAll && PptOperator.Instance.IsShowing)
+					{
+						Thread.Sleep(100);
+						waited += 100;
+					}
+					if (_isBreakExportAll || !PptOperator.Instance.IsShowing)
+					{
+						return;
+					}
 					int total = PptOperator.Instance.SlidesCount;
 					string path = PptOperator.Instance.PptFilePath;
 					int center = Math.Min(Math.Max(CurrentShowPosition, 1), total);
@@ -320,15 +337,13 @@ namespace PPTServiceUltra
 			UpdateListBoxItem();
 		}
 
-		public static void InitPptAnalyzer(string pptFilePath, bool skipHash = false)
+		public static void InitPptAnalyzer(string pptFilePath)
 		{
-			if (!skipHash)
-			{
-				List<string> imageFiles;
-				FindAlreadyAnalyzedFiles(pptFilePath, out imageFiles);
-			}
-			// skipHash=true（全量后台导出模式）：不读整个 900MB 文件算 SHA，
+			// 不再对 PPT 文件做全文件 SHA（FindAlreadyAnalyzedFiles）：
+			// 现在每场放映都全量重建缩略图，缓存判定用不上；而 SHA 要读完整文件，
+			// 900MB 含视频的 PPT 在 UI 线程读两遍曾是放映慢 10s 的主因。
 			// _md5 保持 null → CreateOrGetThumbnailFilePath 新建 guid 目录 → 本场全量重导。
+			// （二维码分享 PptSharer 仍单独调 FindAlreadyAnalyzedFiles 复用导出图，不受影响。）
 			CreateOrGetAnalyzedIndexList();
 			CreateOrGetThumbnailFilePath();
 			// 尺寸比例按本场幻灯片算。COM 刚起来时 Slides 可能还没就绪，
@@ -687,6 +702,50 @@ finally
 				Dictionary<int, string> value;
 				PptMd5AndAnalyzedIndexDictionary.TryGetValue(_md5, out value);
 				AnalyzedIndexAndThumbnailFilePathDictionary = value;
+			}
+		}
+
+		/// <summary>
+		/// 二维码分享专用：直接取当前放映后台导出的缩略图，不读 PPT 文件算 SHA、不全量重导。
+		/// 分享只发生在放映中，此时 StartExportAllAsync 正在逐页导出；已导出的页直接复用，
+		/// 尚未导到的页现场补导一张，保证上传页数完整。
+		/// </summary>
+		public static bool GetCurrentThumbnailsForShare(out List<string> imageFiles)
+		{
+			imageFiles = new List<string>();
+			try
+			{
+				int total = PptOperator.Instance.SlidesCount;
+				if (total <= 0 || string.IsNullOrEmpty(ThumbnailFilePath))
+				{
+					return false;
+				}
+				lock (AnalyzeLocker)
+				{
+					for (int i = 1; i <= total; i++)
+					{
+						string path;
+						if (AnalyzedIndexAndThumbnailFilePathDictionary.TryGetValue(i, out path) && File.Exists(path))
+						{
+							imageFiles.Add(path);
+							continue;
+						}
+						// 后台还没导到这一页：现场补导一张（不碰全文件 SHA）。
+						string target = Path.Combine(ThumbnailFilePath, i + JpgSuffix);
+						string used;
+						if (ExportOneThumbnail(i, target, out used) && File.Exists(used))
+						{
+							AnalyzedIndexAndThumbnailFilePathDictionary[i] = used;
+							imageFiles.Add(used);
+						}
+					}
+				}
+				return imageFiles.Count > 0;
+			}
+			catch (Exception ex)
+			{
+				Log.WriteError(ex.ToString());
+				return false;
 			}
 		}
 

@@ -821,12 +821,16 @@ namespace PPTServiceUltra
 
 		private void AnalyzePpt()
 		{
-			// 无条件重建：每场放映先清掉分析缓存，
-			// 保证同一文件编辑后重新放映也能拿到新缩略图。
-			if (AnnotationBoard.UseIndependentBoardWindow && !DebugMode.IsEnabled)
+			// 【统一逻辑】无论独立透明窗口还是旧 alpha 方案，缩略图都走同一条路径：
+			// 每场放映全量重建（编辑后刷新），但导出延迟到后台线程，放映头几秒不碰 COM。
+			// UI 线程只建占位图列表 + 立即显示工具栏，后台导出一页就回 UI 替换一页。
+			//
+			// 不再做：FindAlreadyAnalyzedFiles（900MB 全文件 SHA，UI 线程同步、结果被丢弃）、
+			// LoadingScreen + PushFrame（嵌套消息循环阻塞工具栏显示）、按缓存复用旧图。
+			if (!DebugMode.IsEnabled)
 			{
 				try { PptAnalyzer.ResetForNewShow(PptOperator.Instance.PptFilePath); }
-				catch (Exception ex) { Log.WriteError("AnalyzePpt ResetForNewShow(experimental): " + ex.Message); }
+				catch (Exception ex) { Log.WriteError("AnalyzePpt ResetForNewShow: " + ex.Message); }
 			}
 			if (DebugMode.IsEnabled)
 			{
@@ -844,82 +848,19 @@ namespace PPTServiceUltra
 			{
 				string pptFilePath = PptOperator.Instance.PptFilePath;
 
-				// 【全量后台导出】每场放映都把所有页重新导出一遍（编辑后刷新），
-				// 但导出放到后台线程：UI 线程立即用空列表建出占位图，工具栏马上显示，
-				// 后台导出一页就回 UI 替换一页。
-				// 注意：这里不再调 FindAlreadyAnalyzedFiles —— 它对 900MB 文件做一次
-				// 全文件 SHA 且结果被全量重导丢弃，纯 UI 线程浪费（实测放映慢 10s 主因）。
-				// 也不再显示 LoadingScreen + PushFrame（嵌套消息循环会阻塞工具栏显示）。
-				if (AnnotationBoard.UseIndependentBoardWindow)
+				// 用空路径列表建列表：CreateSlideItem 对 null 路径只记占位图、不解码，
+				// 后台导出完成后 UpdateListBoxItem 会把对应页替换为真实缩略图。
+				int total = PptOperator.Instance.SlidesCount;
+				var placeholders = new List<string>();
+				for (int i = 0; i < total; i++)
 				{
-					// 用空路径列表建列表：CreateSlideItem 对 null 路径只记占位图、不解码，
-					// 后台导出完成后 UpdateListBoxItem 会把对应页替换为真实缩略图。
-					int total = PptOperator.Instance.SlidesCount;
-					var placeholders = new List<string>();
-					for (int i = 0; i < total; i++)
-					{
-						placeholders.Add(null);
-					}
-					SetListBoxItem(placeholders);
-					DoAfterAnalyzePpt();
-					// 启动后台全量导出（当前页优先，逐页回 UI 替换）。
-					PptAnalyzer.StartExportAllAsync();
-					_prePptFilePath = pptFilePath;
-					return;
+					placeholders.Add(null);
 				}
-
-				// —— 以下为非独立窗口（旧 alpha 方案）的原有逻辑，保持不动 ——
-				List<string> imageFiles;
-				bool flag = PptAnalyzer.FindAlreadyAnalyzedFiles(pptFilePath, out imageFiles);
-				bool reuseCachedList = (SlideItems != null && pptFilePath == _prePptFilePath) & flag;
-				if (reuseCachedList || PptOperator.Instance.ShowRangeType == PpSlideShowRangeType.ppShowNamedSlideShow)
-				{
-					DoAfterAnalyzePpt();
-				}
-				else
-				{
-					if (flag)
-					{
-						SetListBoxItem(imageFiles);
-						DoAfterAnalyzePpt();
-					}
-					else if (UserConfigManager.Load().ShowLoadingSpinner)
-					{
-						LoadingScreen<LoadingView>.Current.Show(new Rect
-						{
-							X = Left,
-							Y = Top,
-							Width = Width,
-							Height = Height
-						});
-						LoadingScreen<LoadingView>.Current.UsingLoadingThread((LoadingView loadingView) =>
-						{
-							loadingView.Start();
-							loadingView.CancelAction = () =>
-							{
-								Restart.PPTServiceUltra();
-								Environment.Exit(0);
-							};
-						});
-						LoadingScreen<LoadingView>.Current.UsingLoadingThread((LoadingView loadingView) =>
-						{
-							loadingView.Progress = 100;
-						});
-						InitListBoxItem();
-						LoadingScreen<LoadingView>.Current.UsingLoadingThread((LoadingView loadingView) =>
-						{
-							loadingView.PushFrame();
-							LoadingScreen<LoadingView>.Current.Hide();
-							SyntacticSugar.CurrentDispatcherBeginInvoke(DoAfterAnalyzePpt);
-						});
-					}
-					else
-					{
-						InitListBoxItem();
-						DoAfterAnalyzePpt();
-					}
-					_prePptFilePath = pptFilePath;
-				}
+				SetListBoxItem(placeholders);
+				DoAfterAnalyzePpt();
+				// 启动后台全量导出（延迟 5s 避开放映启动的 COM 高峰，当前页优先）。
+				PptAnalyzer.StartExportAllAsync();
+				_prePptFilePath = pptFilePath;
 			});
 		}
 

@@ -1009,10 +1009,8 @@ namespace PPTServiceUltra
 				// 之前 COM 通道漏掉这一步（其它三通道都有），导致放映新 PPT 时
 				// 页码落在上一场范围内仍显示上一场的缩略图。
 				PptAnalyzer.ResetForNewShow(PptFilePath);
-				// 全量后台导出模式：不在这里对 900MB 文件做同步 SHA（InitPptAnalyzer 内部
-				// 的 FindAlreadyAnalyzedFiles 会读全文件算 hash，实测让放映慢数秒），
-				// 缩略图改由 AnalyzePpt 启动后台线程全量导出、逐页回 UI 替换。
-				PptAnalyzer.InitPptAnalyzer(PptFilePath, AnnotationBoard.UseIndependentBoardWindow);
+				// InitPptAnalyzer 已不再做全文件 SHA，缩略图由 AnalyzePpt 延迟到后台全量导出。
+				PptAnalyzer.InitPptAnalyzer(PptFilePath);
 				IsShowing = true;
 				// 记录进入放映的时刻，供「IsShowing 卡住」自愈的宽限期判定使用。
 				_showingSince = DateTime.Now;
