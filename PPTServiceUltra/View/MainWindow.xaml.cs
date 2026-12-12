@@ -42,8 +42,13 @@ namespace PPTServiceUltra
 		/// 程序化设置 ListBox.SelectedIndex（翻页跟随、列表重建）期间抑制
 		/// SelectionChanged —— 否则 WPF 异步排队的事件会在重新订阅后到达，
 		/// 被当成「用户点缩略图」触发 GotoSlide，让 PPT 自动播放下一个动画。
+		///
+		/// 用计数器而非布尔：放映启动时 Subscribe 的「延后清抑制」回调，和翻页跟随的
+		/// Cancel/Subscribe 配对会交错；布尔标志下先到的清标志回调会把另一路尚未结束的
+		/// 抑制提前解除，滞后的 SelectionChanged 就漏过去触发 GotoSlide（巨大 PPT 稳定
+		/// 复现的自动翻页）。计数器保证只有最外层配对全部结束后才真正放行。
 		/// </summary>
-		private bool _suppressSlideListSelection;
+		private int _suppressDepth;
 
 		/// <summary>
 		/// 缩略图切页事件（SelectionChanged）的生命周期开关：
@@ -838,21 +843,35 @@ namespace PPTServiceUltra
 			SyntacticSugar.TryCatchAction(() =>
 			{
 				string pptFilePath = PptOperator.Instance.PptFilePath;
+
+				// 【全量后台导出】每场放映都把所有页重新导出一遍（编辑后刷新），
+				// 但导出放到后台线程：UI 线程立即用空列表建出占位图，工具栏马上显示，
+				// 后台导出一页就回 UI 替换一页。
+				// 注意：这里不再调 FindAlreadyAnalyzedFiles —— 它对 900MB 文件做一次
+				// 全文件 SHA 且结果被全量重导丢弃，纯 UI 线程浪费（实测放映慢 10s 主因）。
+				// 也不再显示 LoadingScreen + PushFrame（嵌套消息循环会阻塞工具栏显示）。
+				if (AnnotationBoard.UseIndependentBoardWindow)
+				{
+					// 用空路径列表建列表：CreateSlideItem 对 null 路径只记占位图、不解码，
+					// 后台导出完成后 UpdateListBoxItem 会把对应页替换为真实缩略图。
+					int total = PptOperator.Instance.SlidesCount;
+					var placeholders = new List<string>();
+					for (int i = 0; i < total; i++)
+					{
+						placeholders.Add(null);
+					}
+					SetListBoxItem(placeholders);
+					DoAfterAnalyzePpt();
+					// 启动后台全量导出（当前页优先，逐页回 UI 替换）。
+					PptAnalyzer.StartExportAllAsync();
+					_prePptFilePath = pptFilePath;
+					return;
+				}
+
+				// —— 以下为非独立窗口（旧 alpha 方案）的原有逻辑，保持不动 ——
 				List<string> imageFiles;
 				bool flag = PptAnalyzer.FindAlreadyAnalyzedFiles(pptFilePath, out imageFiles);
-				// 忽略缓存判定，强制重新导出所有页缩略图。
-				if (AnnotationBoard.UseIndependentBoardWindow)
-				{
-					flag = false;
-					imageFiles = null;
-				}
-				// 路径相同的缓存命中不再复用：同一文件编辑后重新放映
-				// （路径不变）会用旧缩略图。独立窗口模式下强制走下面的导出分支重建。
 				bool reuseCachedList = (SlideItems != null && pptFilePath == _prePptFilePath) & flag;
-				if (AnnotationBoard.UseIndependentBoardWindow)
-				{
-					reuseCachedList = false;
-				}
 				if (reuseCachedList || PptOperator.Instance.ShowRangeType == PpSlideShowRangeType.ppShowNamedSlideShow)
 				{
 					DoAfterAnalyzePpt();
@@ -896,7 +915,6 @@ namespace PPTServiceUltra
 					}
 					else
 					{
-						// 不显示加载转圈：跳过 LoadingView，直接完成分析后的初始化与回调。
 						InitListBoxItem();
 						DoAfterAnalyzePpt();
 					}
@@ -998,6 +1016,9 @@ namespace PPTServiceUltra
 				// 缩略图列表已重建完成、初始化到位——此刻才订阅切页事件。
 				// 放映开始前的所有程序化选中（SetListBoxItem/UpdateSlideListBoxIndex）
 				// 因事件未订阅，不会触发 GotoSlide 让 PPT 自动翻页/播放动画。
+				// 新一场放映：抑制计数归零（上一场 ShowEnd 的 Cancel 可能留下未配对的 depth，
+				// 不归零会让这一场点缩略图永远不切页）。此时列表全新，正适合重新计数。
+				_suppressDepth = 0;
 				_slideListReady = true;
 				SubscribeSelectionChangedEvent();
 				UpdateTimer.Start();
@@ -1020,27 +1041,26 @@ namespace PPTServiceUltra
 			LeftSlideListBox.SelectionChanged -= SlideListBox_SelectionChanged;
 			RightSlideListBox.SelectionChanged -= SlideListBox_SelectionChanged;
 			_slideListSelectionSubscribed = false;
-			_suppressSlideListSelection = true;
+			_suppressDepth++;
 		}
 
 		private void SubscribeSelectionChangedEvent()
 		{
-			// 只有放映初始化完成、缩略图列表稳定后才订阅切页事件。
-			// 初始化期间（SetListBoxItem/UpdateSlideListBoxIndex 的 Cancel/Subscribe 配对）
-			// 因 _slideListReady=false 都是空操作，从根本上杜绝放映开始时误触发 GotoSlide。
-			if (!_slideListReady || _slideListSelectionSubscribed)
+			// 只有放映初始化完成、缩略图列表稳定后才真正订阅切页事件。
+			// 初始化期间的 Cancel/Subscribe 配对不订阅 handler，但【仍然要排抑制递减回调】
+			// ——否则 Cancel 的 depth++ 无人配对，抑制会永久残留，点缩略图再也不切页。
+			if (!_slideListSelectionSubscribed && _slideListReady)
 			{
-				return;
+				LeftSlideListBox.SelectionChanged += SlideListBox_SelectionChanged;
+				RightSlideListBox.SelectionChanged += SlideListBox_SelectionChanged;
+				_slideListSelectionSubscribed = true;
 			}
-			LeftSlideListBox.SelectionChanged += SlideListBox_SelectionChanged;
-			RightSlideListBox.SelectionChanged += SlideListBox_SelectionChanged;
-			_slideListSelectionSubscribed = true;
-			// 不能在这里立刻清标志：WPF 的 SelectionChanged 可能经 Dispatcher
-			// 异步排队，重新订阅后才到达 → 误触发 GotoSlide（PPT 自动播放动画）。
-			// 延后到下一轮 Dispatcher 空闲时清除，确保排队的事件都被过滤掉。
+			// 每次 Subscribe 都配对一次 Cancel 的 depth++，延后到 Dispatcher 空闲递减：
+			// WPF 的 SelectionChanged 经 Dispatcher 异步排队，立即清会让排队的事件漏过去
+			// 被当成用户点击 → GotoSlide 自动翻页。计数器保证交错配对不提前放行。
 			SyntacticSugar.CurrentDispatcherBeginInvoke(
 				System.Windows.Threading.DispatcherPriority.Background,
-				() => { _suppressSlideListSelection = false; });
+				() => { if (_suppressDepth > 0) _suppressDepth--; });
 		}
 
 		private void SetLeftRightOpacity()
@@ -1483,7 +1503,7 @@ namespace PPTServiceUltra
 			// 程序化设置选中项时忽略：WPF 可能把 SelectionChanged 异步排队，
 			// 在事件重新订阅后才送达，此时若执行 GotoSlide 会让 PPT
 			// 在放映Toolbar加载时自动播放下一个动画（用户实测bug）。
-			if (_suppressSlideListSelection)
+			if (_suppressDepth > 0)
 			{
 				return;
 			}

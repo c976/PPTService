@@ -26,6 +26,10 @@ namespace PPTServiceUltra.Paint.DesktopMode
 
 		public PerformanceDesktopTransparentWindow()
 		{
+			// 必须在 EnsureHandle() 之前设置：ShowInTaskbar 在 .NET 4.x WPF 中
+			// 只在窗口句柄创建前有效，之后赋值不会重建 HWND、任务栏图标不会消失。
+			// 之前放在子类 / 构造末尾（句柄已建）都太晚，导致放映时任务栏出现图标。
+			ShowInTaskbar = false;
 			WindowStyle = WindowStyle.None;
 			ResizeMode = ResizeMode.NoResize;
 			WindowChrome.SetWindowChrome(this, new WindowChrome

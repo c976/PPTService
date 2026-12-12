@@ -17,6 +17,12 @@ namespace PPTServiceUltra
 
 		private static Thread _thread;
 
+		/// <summary>全量后台导出线程（放映启动时用，独立于按需导出的 _thread）。</summary>
+		private static Thread _exportAllThread;
+
+		/// <summary>停止全量后台导出的标志。</summary>
+		private static bool _isBreakExportAll;
+
 		public static bool IsBreakExport;
 
 		private static int _waitTime = 999;
@@ -123,6 +129,84 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
+		/// 启动「全量后台导出」：每场放映把所有页的缩略图重新导出一遍，
+		/// 但完全在后台线程进行，UI 线程只负责显示占位图 / 替换已导出的页。
+		///
+		/// 与旧的 UI 线程同步全量导出（PptExportAllImages）区别：
+		/// - 不会在放映开始时把 UI 线程堵住 10 秒（900MB 含视频的 PPT 逐页 COM 导出极慢）；
+		/// - 导出一页就回 UI 替换一页，用户先看到占位图、再逐张变成真实缩略图；
+		/// - 当前页优先（从 _currentPageIndex 向两边扩展），保证正在看的页最先出现。
+		/// 每场放映都全量重导（不按缓存跳过），保证编辑后重新放映能拿到新图。
+		/// </summary>
+		public static void StartExportAllAsync()
+		{
+			StopExportAllAsync();
+			_exportAllThread = new Thread(() =>
+			{
+				try
+				{
+					int total = PptOperator.Instance.SlidesCount;
+					string path = PptOperator.Instance.PptFilePath;
+					int center = Math.Min(Math.Max(CurrentShowPosition, 1), total);
+					// 先导出当前页，再交替向前后扩展；每页完成立即回 UI 替换。
+					for (int offset = 0; offset < total && !_isBreakExportAll && PptOperator.Instance.IsShowing; offset++)
+					{
+						int[] pages = offset == 0
+							? new[] { center }
+							: new[] { center + offset, center - offset };
+						foreach (int page in pages)
+						{
+							if (_isBreakExportAll || !PptOperator.Instance.IsShowing)
+							{
+								break;
+							}
+							if (page < 1 || page > total)
+							{
+								continue;
+							}
+							try
+							{
+								// 复用逐页导出（含当前通道后期绑定 + 强类型回退）。
+								PptExportRangeImage(path, null, page, 0);
+							}
+							catch (Exception ex)
+							{
+								Log.WriteDebug("StartExportAllAsync page=" + page + ": " + ex.Message);
+							}
+							// 每页导出完成就回 UI 替换（UpdateListBoxItem 内部已 BeginInvoke）。
+							UpdateListBoxItem();
+						}
+						// 让出演示程序主线程：含视频的大 PPT 每页 COM 导出很重，
+						// 不留间隔会让放映画面卡住（WPS 的 Slide.Export 是同步渲染）。
+						Thread.Sleep(30);
+					}
+				}
+				catch (Exception ex)
+				{
+					Log.WriteDebug("StartExportAllAsync failed: " + ex.Message);
+				}
+				finally
+				{
+				   _isBreakExportAll = false;
+				}
+			})
+			{
+				IsBackground = true,
+				Priority = ThreadPriority.BelowNormal
+			};
+			_exportAllThread.Start();
+		}
+
+		/// <summary>停止全量后台导出（结束放映 / 重新开始时调用）。</summary>
+		public static void StopExportAllAsync()
+		{
+			if (_exportAllThread != null && _exportAllThread.IsAlive)
+			{
+				_isBreakExportAll = true;
+			}
+		}
+
+		/// <summary>
 		/// 只导出「当前可视区域附近」的缩略图（后台线程，不阻塞 UI）。
 		///
 		/// 用户反馈：196 页 PPT 点开缩略图面板就卡。根因是面板展开时调
@@ -142,6 +226,12 @@ namespace PPTServiceUltra
 			// 二维码分享会调 PptExportAllImages 全量导出并置该标志，
 			// 此时不要启动按需导出抢 AnalyzeLocker / 演示程序主线程。
 			if (_isBreakExportAsync || _isAnalyzingAll)
+			{
+				return;
+			}
+			// 放映启动的全量后台导出正在跑时，按需导出跳过（它已覆盖所有页，
+			// 包括当前页）—— 避免两个后台线程同时 COM 导出同一页、抢主线程。
+			if (_exportAllThread != null && _exportAllThread.IsAlive)
 			{
 				return;
 			}
@@ -230,10 +320,15 @@ namespace PPTServiceUltra
 			UpdateListBoxItem();
 		}
 
-		public static void InitPptAnalyzer(string pptFilePath)
+		public static void InitPptAnalyzer(string pptFilePath, bool skipHash = false)
 		{
-			List<string> imageFiles;
-			FindAlreadyAnalyzedFiles(pptFilePath, out imageFiles);
+			if (!skipHash)
+			{
+				List<string> imageFiles;
+				FindAlreadyAnalyzedFiles(pptFilePath, out imageFiles);
+			}
+			// skipHash=true（全量后台导出模式）：不读整个 900MB 文件算 SHA，
+			// _md5 保持 null → CreateOrGetThumbnailFilePath 新建 guid 目录 → 本场全量重导。
 			CreateOrGetAnalyzedIndexList();
 			CreateOrGetThumbnailFilePath();
 			// 尺寸比例按本场幻灯片算。COM 刚起来时 Slides 可能还没就绪，
@@ -258,6 +353,9 @@ namespace PPTServiceUltra
 		/// </summary>
 		public static void ResetForNewShow(string pptFilePath)
 		{
+			// 新一场放映：停掉上一场可能还在跑的全量后台导出线程，
+			// 免得它继续往旧目录写图、和新一场的导出抢 COM 主线程。
+			StopExportAllAsync();
 			try
 			{
 				// 用户要求：**每放映一次就重新读取缩略图，不管是不是同一个文件、
