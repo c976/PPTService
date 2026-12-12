@@ -122,10 +122,23 @@ namespace PPTServiceUltra
 			{
 				return;
 			}
-			List<Slide> loaded = LoadSlides(_presentation);
-			if (loaded.Count > 0)
+			// 只取第一页：LoadSlides 每页一次后期绑定 COM 调用，196 页时
+			// RetryThumbnailSize 每轮 FirstOrDefault 都会触发全量枚举，UI 线程明显卡顿。
+			// Slides 列表现在只用于算缩略图宽高比；缩略图导出走本类的后期绑定 ExportThumbnail。
+			object slides = GetProperty(_presentation, "Slides");
+			if (slides == null)
 			{
-				_slides.AddRange(loaded);
+				return;
+			}
+			object item = GetIndexedProperty(slides, "Item", 1);
+			if (item == null)
+			{
+				item = GetIndexedProperty(slides, "", 1);
+			}
+			Slide first = item as Slide;
+			if (first != null)
+			{
+				_slides.Add(first);
 				_slidesLoadAttempted = true;
 			}
 		}
@@ -306,11 +319,10 @@ namespace PPTServiceUltra
 			if (presentation != null)
 			{
 				_presentation = presentation;
-				// 不在这里同步加载全部页：LoadSlides 每页一次 COM 调用，
-				// 页数多时会把 UI 线程堵住几百毫秒（工具栏卡顿）。
-				// Slides 属性已改为懒加载，真正要用时再填充。
-				_slides.Clear();
-				_slidesLoadAttempted = false;
+				// 不在每轮轮询里重置 Slides 缓存：旧写法每轮清一次，
+				// PptAnalyzer.RetryThumbnailSize() 再取 FirstOrDefault() 就会
+				// 反复触发 LoadSlides（196 页 = 196 次 COM 调用/轮，UI 线程卡顿）。
+				// 缓存只在每场放映首次初始化时重置一次（见 !_analyzerInitialized 分支）。
 			}
 
 			// 初始化缩略图分析器：设置缩略图保存目录并初始化「已分析页」字典。
@@ -324,6 +336,10 @@ namespace PPTServiceUltra
 			// 缩略图永远导不出来。这里改成失败就允许下轮再试。
 			if (!_analyzerInitialized)
 			{
+				// 每场放映只重置一次 Slide 缓存：换 PPT 时不会沿用上一场的第一页，
+				// 之后整场复用，避免每轮轮询重建 RCW / 全量枚举。
+				_slides.Clear();
+				_slidesLoadAttempted = false;
 				string beginFilePath = GetStringProperty(_presentation, "FullName");
 				if (!string.IsNullOrWhiteSpace(beginFilePath))
 				{

@@ -202,22 +202,28 @@ namespace PPTServiceUltra
 
 		public static void Hide()
 		{
-			if (UseIndependentBoardWindow)
+			if (_board != null)
 			{
 				// 结束放映时清掉本场【所有页】批注（ClearSlides），
 				// 而不是留到下次放映 Reset 才清；也不是只清当前页（CleanInk）。
-				if (_board != null)
+				_board.ClearSlides();
+				if (_board.InkBoard != null)
 				{
-					_board.ClearSlides();
-				}
-				if (_annotationWindow != null)
-				{
-					_annotationWindow.Hide();
+					_board.InkBoard.Visibility = Visibility.Collapsed;
 				}
 			}
-			if (_board != null && _board.InkBoard != null)
+			if (UseIndependentBoardWindow && _annotationWindow != null)
 			{
-				_board.InkBoard.Visibility = Visibility.Collapsed;
+				// 先泵一帧渲染，把「已清空」的空白画面真正画出来，再隐藏窗口。
+				// 否则 Hide() 缓存的最后一帧仍带笔迹，下次放映 Show() 会先闪出
+				// 上一场的旧笔迹、再重绘成空白 —— 即用户所见「笔迹一闪而过」。
+				try
+				{
+					System.Windows.Application.Current.Dispatcher.Invoke(
+						(Action)(() => { }), System.Windows.Threading.DispatcherPriority.Render);
+				}
+				catch { }
+				_annotationWindow.Hide();
 			}
 		}
 

@@ -738,7 +738,12 @@ namespace PPTServiceUltra
 			// 页码会一直停在上一场、用户要手动点缩略图才更新。
 			// 页码来自 COM，与导出无关，无条件刷新（UpdatePageIndex 内部只对
 			// 「列表重建」做 _isAnalyzing 保护）。
-			if (IsTransparent && PptOperator.Instance.IsShowing)
+			//
+			// 【关键】原来写的是 if (IsTransparent && IsShowing)：放映时工具栏
+			// 是不透明的（Opacity=1，IsTransparent=false），于是每 tick 都跳过
+			// 页码刷新，只有点缩略图菜单触发 UpdatePageIndex 才更新页码/总页数。
+			// 去掉 IsTransparent 条件，放映中始终刷新。
+			if (PptOperator.Instance.IsShowing)
 			{
 				UpdatePageIndex();
 			}
