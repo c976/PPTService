@@ -46,7 +46,7 @@ namespace PPTServiceUltra
 		private static readonly Brush CaptureBackground = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
 
 		/// <summary>
-		/// 【实验开关，勿提交】独立窗口模式：批注 Board 挂在独立 DesktopBoardWindow 上，
+		/// 独立窗口模式：批注 Board 挂在独立 DesktopBoardWindow 上，
 		/// 输入命中由窗口的 WS_EX_TRANSPARENT（HitThrough/NotHitThrough）控制，
 		/// Board 自身一律保持纯 Transparent，不再用 alpha=1 背景捕获。
 		/// </summary>

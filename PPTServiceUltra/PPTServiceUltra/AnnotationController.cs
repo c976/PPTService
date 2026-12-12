@@ -34,10 +34,10 @@ namespace PPTServiceUltra
 		private static AnnotationBoard _board;
 		private static Window _toolbarWindow;
 
-		/// <summary>【实验，勿提交】独立透明批注窗口（用 WS_EX_TRANSPARENT 切换命中）。</summary>
+		/// <summary>独立透明批注窗口（用 WS_EX_TRANSPARENT 切换命中）。</summary>
 		private static PptAnnotationWindow _annotationWindow;
 
-		/// <summary>【实验开关，勿提交】独立窗口模式总开关，与 AnnotationBoard.UseIndependentBoardWindow 保持一致。</summary>
+		/// <summary>独立窗口模式总开关，与 AnnotationBoard.UseIndependentBoardWindow 保持一致。</summary>
 		public static readonly bool UseIndependentBoardWindow = AnnotationBoard.UseIndependentBoardWindow;
 		private static int _currentPageIndex = 1;
 		private static Color _color = PenSettings.DefaultColor;
@@ -45,7 +45,7 @@ namespace PPTServiceUltra
 		private static Mode _currentMode = Mode.Mouse;
 
 		/// <summary>
-		/// 实验开关：鼠标模式给工具栏挂 WS_EX_NOACTIVATE（点击不激活、不抢 PPT 前台），
+		/// 开关：鼠标模式给工具栏挂 WS_EX_NOACTIVATE（点击不激活、不抢 PPT 前台），
 		/// 笔 / 橡皮模式移除，让工具栏能持有焦点以防横滑被 PPT 当成翻页手势。
 		/// false = 完全回退到旧行为（只用 SetForegroundWindow 切焦点）。
 		/// </summary>
@@ -152,7 +152,7 @@ namespace PPTServiceUltra
 				// 现在把挂层移到这里，放映时必定重新挂到新的 MainWindow。
 				if (UseIndependentBoardWindow)
 				{
-					// 【实验】独立窗口模式：Board 挂到独立透明窗口，工具栏 MainWindow 不含批注层。
+					// 独立窗口模式：Board 挂到独立透明窗口，工具栏 MainWindow 不含批注层。
 					if (_annotationWindow == null)
 					{
 						PptAnnotationWindow win = new PptAnnotationWindow();
@@ -186,7 +186,7 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>放映结束只隐藏批注层，不改变用户的批注方式配置。</summary>
-		/// <summary>【实验】独立窗口模式：让独立批注窗口跟随放映窗口位置（由 MainWindow tick 调用）。</summary>
+		/// <summary>独立窗口模式：让独立批注窗口跟随放映窗口位置（由 MainWindow tick 调用）。</summary>
 		public static void UpdateIndependentBoardWindowPosition()
 		{
 			if (UseIndependentBoardWindow && _annotationWindow != null)
@@ -204,7 +204,7 @@ namespace PPTServiceUltra
 		{
 			if (UseIndependentBoardWindow)
 			{
-				// 【实验】独立窗口模式：结束放映时就清掉本场批注，
+				// 独立窗口模式：结束放映时就清掉本场批注，
 				// 而不是留到下次放映 SetEnabled → Reset 才清。
 				if (_board != null)
 				{
@@ -279,7 +279,7 @@ namespace PPTServiceUltra
 			{
 				return;
 			}
-			// 【实验独立窗口模式】顺序与 DesktopBoardWindow 一致：先切窗口命中态，
+			// 顺序与 DesktopBoardWindow 一致：先切窗口命中态，
 			// 再切 Board 内容。否则中间有一帧「窗口仍捕获但内容已变」导致批注闪烁。
 			if (UseIndependentBoardWindow && _annotationWindow != null)
 			{

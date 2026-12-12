@@ -31,7 +31,7 @@ namespace PPTServiceUltra
 		private int _currentPageIndex;
 
 		/// <summary>
-		/// 【实验独立窗口模式】缩略图点击设置的权威页码（>0 表示有一笔待消费）。
+		/// 缩略图点击设置的权威页码（>0 表示有一笔待消费）。
 		/// 缩略图点击会同步 ShowPage(num)，随后 COM NextSlide 事件异步到达且可能读到滞后的
 		/// CurrentShowPosition；用这个一次性标志让该次 COM 事件沿用权威页码，避免把批注切回旧页。
 		/// 翻页笔 / 键盘翻页不设此标志，仍走 COM 值。
@@ -372,7 +372,7 @@ namespace PPTServiceUltra
 					// 一个 RPC_E_CALL_REJECTED 就会跳过它们，导致工具栏显示了但批注层没启用、
 					// 按钮选中态没同步（笔与鼠标同时选中 / 批注关不掉）。
 					AnnotationController.SetEnabled(UserConfigManager.Load().UseSelfAnnotation);
-					// 【实验独立窗口模式】SetEnabled 里独立批注窗口会 Attach 到同一个放映窗口，
+					// SetEnabled 里独立批注窗口会 Attach 到同一个放映窗口，
 					// 后 Attach 的 z 序更高会盖住工具栏；这里把工具栏重新压回批注窗口之上。
 					if (AnnotationBoard.UseIndependentBoardWindow)
 					{
@@ -426,7 +426,7 @@ namespace PPTServiceUltra
 					UpdatePageIndex();
 				}
 				// 自实现批注跟随 PPT 翻页切换对应页笔迹。
-			// 【实验独立窗口模式】若这次 NextSlide 由缩略图点击引起，沿用其权威页码（一次性消费），
+			// 若这次 NextSlide 由缩略图点击引起，沿用其权威页码（一次性消费），
 			// 避免用可能滞后的 COM CurrentShowPosition 把刚切好的批注切回旧页；
 			// 翻页笔 / 键盘翻页没有该标志，仍走 COM 值。
 			int thumbnailJump = _thumbnailJumpPage;
@@ -816,7 +816,7 @@ namespace PPTServiceUltra
 
 		private void AnalyzePpt()
 		{
-			// 【实验独立窗口模式】无条件重建：每场放映先清掉分析缓存，
+			// 无条件重建：每场放映先清掉分析缓存，
 			// 保证同一文件编辑后重新放映也能拿到新缩略图。
 			if (AnnotationBoard.UseIndependentBoardWindow && !DebugMode.IsEnabled)
 			{
@@ -840,13 +840,13 @@ namespace PPTServiceUltra
 				string pptFilePath = PptOperator.Instance.PptFilePath;
 				List<string> imageFiles;
 				bool flag = PptAnalyzer.FindAlreadyAnalyzedFiles(pptFilePath, out imageFiles);
-				// 【实验独立窗口模式】忽略缓存判定，强制重新导出所有页缩略图。
+				// 忽略缓存判定，强制重新导出所有页缩略图。
 				if (AnnotationBoard.UseIndependentBoardWindow)
 				{
 					flag = false;
 					imageFiles = null;
 				}
-				// 【实验独立窗口模式】路径相同的缓存命中不再复用：同一文件编辑后重新放映
+				// 路径相同的缓存命中不再复用：同一文件编辑后重新放映
 				// （路径不变）会用旧缩略图。独立窗口模式下强制走下面的导出分支重建。
 				bool reuseCachedList = (SlideItems != null && pptFilePath == _prePptFilePath) & flag;
 				if (AnnotationBoard.UseIndependentBoardWindow)
@@ -1370,7 +1370,7 @@ namespace PPTServiceUltra
 						{
 							WindowStateHelper.MakeAppAbovePpt(this);
 						}
-						// 【实验独立窗口模式】工具栏提到顶后，再把批注窗口压到工具栏之下：
+						// 工具栏提到顶后，再把批注窗口压到工具栏之下：
 						// 期望 z 序 放映 < 批注 < 工具栏。
 						AnnotationController.UpdateIndependentBoardWindowPosition();
 					}
@@ -1494,7 +1494,7 @@ namespace PPTServiceUltra
 				{
 					int num = listBox.SelectedIndex + 1;
 					SetPageIndex(num);
-					// 【实验独立窗口模式】批注切页必须先于 GotoSlide：
+					// 批注切页必须先于 GotoSlide：
 					// GotoSlide 是 COM 调用，可能抛 RPC 异常；若排在它后面且被 TryCatchAction
 					// 吞掉，ShowPage 永远不会执行 → 表现「PPT 切了但批注根本没切」。
 					// 这里用独立的 TryCatchAction 保护，确保批注切页必定执行。

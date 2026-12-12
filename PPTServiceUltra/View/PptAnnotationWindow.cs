@@ -8,7 +8,7 @@ using PPTServiceUltra.Paint.Framework;
 namespace PPTServiceUltra
 {
 	/// <summary>
-	/// 【实验版，勿提交】独立透明批注窗口。
+	/// 独立透明批注窗口。
 	/// 继承 PPTServiceUltra.Ink 里现成的 DesktopBoardWindow（= 桌面批注软件自带的
 	/// PerformanceDesktopTransparentWindow + Board 组合），DWM 开启时用
 	/// WindowChrome + WS_EX_LAYERED 纯透明背景，靠 WS_EX_TRANSPARENT 位切换命中：
