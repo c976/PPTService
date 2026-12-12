@@ -37,6 +37,16 @@ namespace PPTServiceUltra
 		/// </summary>
 		private bool _suppressSlideListSelection;
 
+		/// <summary>
+		/// 缩略图切页事件（SelectionChanged）的生命周期开关：
+		/// 只在放映初始化完成（DoAfterAnalyzePpt）后才允许绑定，结束放映（ShowEnd）立即解绑。
+		/// 这样初始化/结束放映期间程序化设置 SelectedIndex 时事件根本未订阅，
+		/// 不会有 WPF 异步排队的 SelectionChanged 被误当成「用户点缩略图」触发 GotoSlide
+		/// （PPT 自动翻页 / 自动播放下一个动画，且无埋点无日志）。
+		/// </summary>
+		private bool _slideListReady;
+		private bool _slideListSelectionSubscribed;
+
 		private string _prePptFilePath;
 
 		/// <summary>是否允许窗口真正关闭；仅系统注销/关机或程序内部主动退出时置 true。</summary>
@@ -203,7 +213,8 @@ namespace PPTServiceUltra
 			AnnotationController.SetEnabled(UserConfigManager.Load().UseSelfAnnotation);
 			Width = SystemParameters.PrimaryScreenWidth;
 			Height = SystemParameters.PrimaryScreenHeight;
-			SubscribeSelectionChangedEvent();
+			// 构造时不订阅缩略图切页事件：放映尚未初始化，列表还没重建完成。
+			// 改为在 DoAfterAnalyzePpt（初始化完成）后订阅、ShowEnd（结束放映）时退订。
 			// 默认走 Office/WPS 原生翻页：不创建自定义手势（也不订阅鼠标消息）。
 			// 只有代码级开关 UseCustomGesturePageTurn=true 时才启用工具的鼠标手势翻页。
 			if (Gesture.UseCustomGesturePageTurn)
@@ -856,10 +867,14 @@ namespace PPTServiceUltra
 		{
 			SyntacticSugar.TryCatchAction(() =>
 			{
-				SyntacticSugar.CurrentDispatcherBeginInvoke(() =>
-				{
-					// 放映结束也回到展开态，下一场放映直接显示完整工具栏。
-					ResetToolbarCollapsedState();
+			SyntacticSugar.CurrentDispatcherBeginInvoke(() =>
+			{
+				// 结束放映：立即退订缩略图切页事件。放映外的任何列表清空/重建
+				// 都不会触发 GotoSlide；下一场放映在 DoAfterAnalyzePpt 里重新订阅。
+				_slideListReady = false;
+				CancelSubscribeSelectionChangedEvent();
+				// 放映结束也回到展开态，下一场放映直接显示完整工具栏。
+				ResetToolbarCollapsedState();
 					// 放映窗口即将销毁：先解除 Owner，避免系统连带销毁本窗口（下次放映还要复用）。
 					WindowStateHelper.DetachFromPpt(this);
 					if (ConfigHelper.Instance.IsNeedStart() || !IsTransparent)
@@ -938,6 +953,11 @@ namespace PPTServiceUltra
 		{
 			SyntacticSugar.TryCatchAction(() =>
 			{
+				// 缩略图列表已重建完成、初始化到位——此刻才订阅切页事件。
+				// 放映开始前的所有程序化选中（SetListBoxItem/UpdateSlideListBoxIndex）
+				// 因事件未订阅，不会触发 GotoSlide 让 PPT 自动翻页/播放动画。
+				_slideListReady = true;
+				SubscribeSelectionChangedEvent();
 				UpdateTimer.Start();
 				_isAnalyzing = false;
 				MouseHelper.Instance.Start();
@@ -957,13 +977,22 @@ namespace PPTServiceUltra
 		{
 			LeftSlideListBox.SelectionChanged -= SlideListBox_SelectionChanged;
 			RightSlideListBox.SelectionChanged -= SlideListBox_SelectionChanged;
+			_slideListSelectionSubscribed = false;
 			_suppressSlideListSelection = true;
 		}
 
 		private void SubscribeSelectionChangedEvent()
 		{
+			// 只有放映初始化完成、缩略图列表稳定后才订阅切页事件。
+			// 初始化期间（SetListBoxItem/UpdateSlideListBoxIndex 的 Cancel/Subscribe 配对）
+			// 因 _slideListReady=false 都是空操作，从根本上杜绝放映开始时误触发 GotoSlide。
+			if (!_slideListReady || _slideListSelectionSubscribed)
+			{
+				return;
+			}
 			LeftSlideListBox.SelectionChanged += SlideListBox_SelectionChanged;
 			RightSlideListBox.SelectionChanged += SlideListBox_SelectionChanged;
+			_slideListSelectionSubscribed = true;
 			// 不能在这里立刻清标志：WPF 的 SelectionChanged 可能经 Dispatcher
 			// 异步排队，重新订阅后才到达 → 误触发 GotoSlide（PPT 自动播放动画）。
 			// 延后到下一轮 Dispatcher 空闲时清除，确保排队的事件都被过滤掉。
