@@ -262,7 +262,7 @@
       <!-- 笔设置面板（1:1 移植自桌面批注 DesktopPenPopupBorder）：
            左侧 3 档粗细（笔形图标），右侧 3x3 颜色块。 -->
       <!-- VerticalOffset=-5：弹窗与底部工具栏留 5px 间距，不紧贴（Placement=Top 时负值上移）。 -->
-      <Popup Name="ColorDiskPopup" Grid.Column="0" Grid.ColumnSpan="4" Width="280" Height="192" StaysOpen="True" Placement="Top" VerticalOffset="-5" AllowsTransparency="True" Opened="ColorDiskPopup_OnOpened">
+      <Popup Name="ColorDiskPopup" Grid.Column="0" Grid.ColumnSpan="4" Width="280" Height="192" StaysOpen="False" Placement="Top" VerticalOffset="-5" AllowsTransparency="True" Opened="ColorDiskPopup_OnOpened">
         <Grid Background="#00FFFFFF">
           <Grid Name="ColorDiskStoryBoardGrid" RenderTransformOrigin="0.5,1">
             <UIElement.RenderTransform>
@@ -298,7 +298,7 @@
       </Popup>
       <!-- 橡皮已选中时再次点击橡皮弹出（1:1 移植自桌面批注 DesktopEraserPopupBorder）：
            水平滑杆，拇指为 eraserthumb 图标，滑到底（≥0.8）清当前页。 -->
-      <Popup Name="EraserSliderPopup" Grid.Column="0" Grid.ColumnSpan="4" Width="230" Height="100" StaysOpen="True" Placement="Top" VerticalOffset="-5" AllowsTransparency="True" Opened="EraserSliderPopup_OnOpened">
+      <Popup Name="EraserSliderPopup" Grid.Column="0" Grid.ColumnSpan="4" Width="230" Height="100" StaysOpen="False" Placement="Top" VerticalOffset="-5" AllowsTransparency="True" Opened="EraserSliderPopup_OnOpened">
         <Grid Background="#00FFFFFF">
           <Grid Name="EraserSliderStoryBoardGrid" RenderTransformOrigin="0.5,1">
             <UIElement.RenderTransform>

@@ -471,9 +471,8 @@ namespace PPTServiceUltra
 			SyntacticSugar.CurrentDispatcherBeginInvoke(DispatcherPriority.Background, UpdatePageIndex);
 			RestorePptOrAnnotationFocus(true);
 			PptAnalyzer.CurrentShowPosition = _currentPageIndex;
-			// 面板刚展开：立即把后台已导出、现在可见的页解码出来，
-			// 不用等下一次导出回调（退出面板期间这些页可能一直没被解码节流到）。
-			EnsureVisibleThumbnailsLoaded(int.MaxValue);
+			// 面板展开后，已导出页由 UpdateListBoxItem/UpdateTimer 按每 tick 8 张
+			// 的节流逐批解码显示（这是防卡顿的刻意设计，不在此一次性解码全部）。
 			// 只导出当前页附近的缩略图，不再全量导出所有页：
 			// 196 页全量导出要几秒、持续抢演示程序主线程（WPS/Office 都卡）。
 			// 滚动到新区域时由 EnsureVisibleThumbnailsLoaded 补导。
@@ -488,8 +487,7 @@ namespace PPTServiceUltra
 			SyntacticSugar.CurrentDispatcherBeginInvoke(DispatcherPriority.Background, UpdatePageIndex);
 			RestorePptOrAnnotationFocus(true);
 			PptAnalyzer.CurrentShowPosition = _currentPageIndex;
-			// 面板刚展开：立即解码已导出的可见页（同左侧）。
-			EnsureVisibleThumbnailsLoaded(int.MaxValue);
+			// 同左侧：已导出页走每 tick 8 张的节流解码，不一次性解码全部。
 			// 同左侧：只导出当前页附近，不全量导出。
 			PptAnalyzer.EnsureThumbnailsInRange(_currentPageIndex, 8);
 		}
@@ -1114,12 +1112,10 @@ namespace PPTServiceUltra
 					item.IsPptThumbnail = "False";
 				}
 			}
-			// 立即把当前可见/选中的那几页解出来，用户不用等。
-			// 缩略图面板正打开时：后台每导出一页都会走到这里，此时提高解码上限，
-			// 把面板里所有已导出的可见页即时解码显示 —— 用户不用关掉再打开面板
-			// 才看到新图（面板关闭时仍按每 tick 8 张的节流，避免 UI 卡顿）。
-			bool panelOpen = IsLeftSlideManagerViewShowed || IsRightSlideManagerViewShowed;
-			EnsureVisibleThumbnailsLoaded(panelOpen ? int.MaxValue : MaxThumbnailDecodePerTick);
+			// 把当前可见/选中的页解出来，但严格按每 tick 8 张节流（防 UI 卡顿的刻意设计）。
+			// 后台全量导出是逐页回调的：面板打开时每导出一页都会走到这里补解码一批，
+			// 因此面板会持续即时刷新（约每页 8 张的节奏），无需一次性解码全部。
+			EnsureVisibleThumbnailsLoaded();
 		}
 
 		/// <summary>
@@ -1170,7 +1166,7 @@ namespace PPTServiceUltra
 		///
 		/// 列表项被滚动进可视区域或被选中时才解码，避免一次性解码全部页。
 		/// </summary>
-		private void EnsureVisibleThumbnailsLoaded(int maxDecode = MaxThumbnailDecodePerTick)
+		private void EnsureVisibleThumbnailsLoaded()
 		{
 			if (SlideItems == null || SlideItems.Count == 0)
 			{
@@ -1188,7 +1184,7 @@ namespace PPTServiceUltra
 				AddSelectedIndex(LeftSlideListBox, visible);
 				AddSelectedIndex(RightSlideListBox, visible);
 
-				int remaining = maxDecode;
+				int remaining = MaxThumbnailDecodePerTick;
 				int missingPage = 0;
 				for (int index = 0; index < SlideItems.Count; index++)
 				{
