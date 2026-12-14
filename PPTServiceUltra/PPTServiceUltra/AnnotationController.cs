@@ -187,18 +187,18 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>放映结束只隐藏批注层，不改变用户的批注方式配置。</summary>
-		/// <summary>独立窗口模式：让独立批注窗口跟随放映窗口位置（由 MainWindow tick 调用）。</summary>
-		public static void UpdateIndependentBoardWindowPosition()
+		/// <summary>
+		/// 事件驱动地重挂层级链（放映开始 / 翻页 / 点击批注窗口时调用）。
+		/// 先同步批注窗口位置尺寸到放映窗口，再重建 owner 链；不再由每 tick 抢 z 序。
+		/// </summary>
+		public static void ApplyForegroundChain()
 		{
-			if (UseIndependentBoardWindow && _annotationWindow != null)
+			if (!UseIndependentBoardWindow || _annotationWindow == null)
 			{
-				_annotationWindow.FollowSlideShowWindow();
-				if (_toolbarWindow != null)
-				{
-					IntPtr toolbarHwnd = new WindowInteropHelper(_toolbarWindow).Handle;
-					_annotationWindow.PlaceBelowToolbar(toolbarHwnd);
-				}
+				return;
 			}
+			_annotationWindow.FollowSlideShowWindow();
+			WindowStateHelper.SetForegroundChain(_toolbarWindow, _annotationWindow);
 		}
 
 		public static void Hide()

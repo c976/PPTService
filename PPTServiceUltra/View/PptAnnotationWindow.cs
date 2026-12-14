@@ -48,19 +48,15 @@ namespace PPTServiceUltra
 			PreviewMouseDown += (s, e) =>
 			{
 				ViewHelper.BottomArea?.CloseToolPopups();
-				// 基于拆分前原有的层级机制加强：拆分前点 PPT 区域（Board 捕获）走
-				// MainWindow 的 PreviewMouseDown，会连带维持工具栏层级；拆分后点的是
-				// 本窗口，那条链路收不到，导致第三方窗口失焦后仍压在 PPT 上面，
-				// 必须点工具栏才恢复。这里补一个触发点：复用原有 MakeAppAbovePpt
-				// （不改变它的逻辑），立即把工具栏拉回 PPT 之上、批注窗口压到工具栏下。
-				SyntacticSugar.CurrentDispatcherBeginInvoke(() =>
+			// 点批注窗口时重挂层级链：被第三方窗口盖住后，这一击把
+			// 放映 ← 批注 ← 工具栏 的 owner 链恢复到位。
+			SyntacticSugar.CurrentDispatcherBeginInvoke(() =>
+			{
+				if (ViewHelper.MainWindow != null && PptOperator.Instance != null && PptOperator.Instance.IsShowing)
 				{
-					if (ViewHelper.MainWindow != null && PptOperator.Instance != null && PptOperator.Instance.IsShowing)
-					{
-						WindowStateHelper.MakeAppAbovePpt(ViewHelper.MainWindow);
-						AnnotationController.UpdateIndependentBoardWindowPosition();
-					}
-				});
+					AnnotationController.ApplyForegroundChain();
+				}
+			});
 			};
 			// 关闭保护：Alt+F4 / 系统菜单关闭都不允许（与 MainWindow 一致）；
 			// 只有程序主动调 CloseForController() 才放行。
@@ -176,26 +172,6 @@ namespace PPTServiceUltra
 		}
 
 		public bool IsPositioned { get { return _positioned; } }
-
-		/// <summary>
-		/// 把批注窗口压到工具栏 MainWindow 之下（期望 z 序：放映 &lt; 批注 &lt; 工具栏）。
-		/// SetWindowPos 的 hWndInsertAfter=工具栏HWND 表示插到它后面（下面）。
-		/// </summary>
-		public void PlaceBelowToolbar(IntPtr toolbarHwnd)
-		{
-			if (toolbarHwnd == IntPtr.Zero) return;
-			try
-			{
-				IntPtr hwnd = new WindowInteropHelper(this).Handle;
-				if (hwnd == IntPtr.Zero) return;
-				// SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOOWNERZORDER
-				WindowsApi.SetWindowPos(hwnd, toolbarHwnd, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
-			}
-			catch (Exception ex)
-			{
-				Log.WriteError("PptAnnotationWindow.PlaceBelowToolbar: " + ex.Message);
-			}
-		}
 
 		// 只用基类的窗口级命中切换；Board 的 Mode 由 AnnotationController 里的
 		// _board.GotoXxx() 设置（挂进来的 Board 是 _board.InkBoard，不是基类自己 new 的）。

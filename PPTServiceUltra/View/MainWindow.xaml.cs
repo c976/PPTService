@@ -368,7 +368,12 @@ namespace PPTServiceUltra
 					// 刚打开的第三方窗口焦点顶掉。z 序改由 Owner 关系保证「只在 PPT 之上」。
 					// 注：笔 / 橡皮模式下 SetEnabled → ApplyFocusForMode 会把焦点夺回工具栏，
 					// 翻页键改由 MainWindow_KeyDown 转发 COM（见 AnnotationController）。
-					WindowStateHelper.MakeAppAbovePpt(this);
+					// 独立窗口模式的工具栏 Owner 由下面的 ApplyForegroundChain 挂到批注窗口，
+					// 这里先不挂放映窗口，避免两次 Owner 赋值相互覆盖。
+					if (!AnnotationBoard.UseIndependentBoardWindow)
+					{
+						WindowStateHelper.MakeAppAbovePpt(this);
+					}
 					WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);
 					AdjustFontSizeAndStyle();
 					ViewHelper.BottomArea?.InitializeBottomArea();
@@ -377,11 +382,11 @@ namespace PPTServiceUltra
 					// 一个 RPC_E_CALL_REJECTED 就会跳过它们，导致工具栏显示了但批注层没启用、
 					// 按钮选中态没同步（笔与鼠标同时选中 / 批注关不掉）。
 					AnnotationController.SetEnabled(UserConfigManager.Load().UseSelfAnnotation);
-					// SetEnabled 里独立批注窗口会 Attach 到同一个放映窗口，
-					// 后 Attach 的 z 序更高会盖住工具栏；这里把工具栏重新压回批注窗口之上。
+					// 独立窗口模式：重挂「放映 ← 批注 ← 工具栏」owner 链，
+					// 确保批注在放映之上、工具栏在批注之上。
 					if (AnnotationBoard.UseIndependentBoardWindow)
 					{
-						WindowStateHelper.MakeAppAbovePpt(this);
+						AnnotationController.ApplyForegroundChain();
 					}
 					// 批注已在上一场结束时（AnnotationController.Hide → ClearSlides）清空，
 					// 放映开始不再 Reset——避免开场重复清页拖慢启动。
@@ -440,6 +445,11 @@ namespace PPTServiceUltra
 				? thumbnailJump
 				: PptOperator.Instance.CurrentShowPosition;
 			AnnotationController.ShowPage(page);
+			// 翻页是层级链最容易被打乱的时机：重挂 owner 链，恢复被放映窗口压低的批注层。
+			if (AnnotationBoard.UseIndependentBoardWindow)
+			{
+				AnnotationController.ApplyForegroundChain();
+			}
 			});
 		}
 
@@ -1335,15 +1345,17 @@ namespace PPTServiceUltra
 					if (IsNeedUpdateTimer)
 					{
 						UpdateWindowOpacity();
-						UpdateGestureAndMouseLineTrackState();
-						WindowStateHelper.UpdateWindowRect(this);
-						if (Opacity > 0.0)
-						{
-							WindowStateHelper.MakeAppAbovePpt(this);
-						}
-						// 工具栏提到顶后，再把批注窗口压到工具栏之下：
-						// 期望 z 序 放映 < 批注 < 工具栏。
-						AnnotationController.UpdateIndependentBoardWindowPosition();
+					UpdateGestureAndMouseLineTrackState();
+					WindowStateHelper.UpdateWindowRect(this);
+					// 事件驱动式层级：只在事件时机（放映开始/翻页/点击）重挂
+					// 「放映 ← 批注 ← 工具栏」owner 链，不再每 tick 用 SetWindowPos
+					// 抢 z 序 + 写批注窗口位置尺寸 —— 那两条链同 tick 互顶会闪。
+					// 旧单窗口方案仍需维持工具栏 Owner（独立窗口模式下由 owner 链保证），
+					// 但独立窗口模式下 z 序由 owner 链保证，不再调 KeepAboveOwner。
+					if (Opacity > 0.0 && !AnnotationBoard.UseIndependentBoardWindow)
+					{
+						WindowStateHelper.MakeAppAbovePpt(this);
+					}
 					}
 				}
 			});
@@ -1381,7 +1393,14 @@ namespace PPTServiceUltra
 						Opacity = 1.0;
 					}
 					Show();
-					WindowStateHelper.MakeAppAbovePpt(this);
+					if (AnnotationBoard.UseIndependentBoardWindow)
+					{
+						AnnotationController.ApplyForegroundChain();
+					}
+					else
+					{
+						WindowStateHelper.MakeAppAbovePpt(this);
+					}
 				});
 			});
 		}

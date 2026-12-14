@@ -210,6 +210,10 @@ namespace PPTServiceUltra
 		[return: MarshalAs(UnmanagedType.Bool)]
 		internal static extern bool GetWindowRect(HandleRef hWnd, out WindowRect lpRect);
 
+		/// <summary>层级重挂用：激活指定窗口。</summary>
+		[DllImport("user32.dll")]
+		public static extern IntPtr SetActiveWindow(IntPtr hWnd);
+
 		[DllImport("user32.dll")]
 		public static extern IntPtr SetWindowPos(IntPtr hWnd, int hWndInsertAfter, int x, int y, int cx, int cy, int wFlags);
 

@@ -303,6 +303,66 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
+		/// 事件驱动式层级重挂：建立「放映 ← 批注窗口 ← 工具栏」owner 链。
+		///
+		/// 临时把两个窗口设为 Topmost 强制重建 z 序，把批注窗口的 native Owner
+		/// 指向放映窗口，激活放映窗口，再立即撤销 Topmost，最后让工具栏以 WPF
+		/// Owner 挂到批注窗口。owner 链由 Windows 天然维持层级，不需要每 tick
+		/// 用 SetWindowPos 抢 z 序 —— 那正是翻页/切模式时两条 z 序链互顶导致
+		/// 闪烁的根因。
+		///
+		/// 只在事件时机调用：放映开始、翻页、点击批注窗口、右键菜单恢复。
+		/// </summary>
+		public static void SetForegroundChain(Window toolbar, Window board)
+		{
+			if (toolbar == null || board == null)
+			{
+				return;
+			}
+			IntPtr showHwnd = PptOperator.Instance == null
+				? IntPtr.Zero
+				: PptOperator.Instance.SlideShowWindowIntPtr;
+			if (showHwnd == IntPtr.Zero || !WindowsApi.IsWindow(showHwnd))
+			{
+				return;
+			}
+			if (WindowsApi.HasActivePopup(showHwnd) || IsPresentationUsingOtherWindow(showHwnd))
+			{
+				// 演示程序弹模态框/正用其它窗口时不抢层级。
+				return;
+			}
+			try
+			{
+				IntPtr boardHwnd = new WindowInteropHelper(board).Handle;
+				if (boardHwnd == IntPtr.Zero)
+				{
+					return;
+				}
+				// 临时置顶 → 重建 owner → 激活放映窗口 → 立即撤销置顶。
+				board.Topmost = true;
+				toolbar.Topmost = true;
+				WindowInteropHelper boardHelper = new WindowInteropHelper(board);
+				if (boardHelper.Owner != showHwnd)
+				{
+					boardHelper.Owner = showHwnd;
+				}
+				WindowsApi.SetActiveWindow(showHwnd);
+				board.Topmost = false;
+				toolbar.Topmost = false;
+				// 工具栏以 WPF Owner 挂到批注窗口，形成 放映←批注←工具栏 链。
+				// 只在 owner 不同时赋值，避免重复赋值抬高 z 序。
+				if (!ReferenceEquals(toolbar.Owner, board))
+				{
+					toolbar.Owner = board;
+				}
+			}
+			catch (Exception ex)
+			{
+				System.Diagnostics.Debug.WriteLine("SetForegroundChain failed: " + ex);
+			}
+		}
+
+		/// <summary>
 		/// 把覆盖层维持在放映窗口之上。
 		/// 关键：不能用 owner 句柄作 SetWindowPos 插入点——owned window 与 owner 的
 		/// z 序绑定，放映窗口仍会压在覆盖层之上，只有右键激活 owner 时 Windows 才
