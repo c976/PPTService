@@ -189,13 +189,14 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
-		/// 放映窗口标题判定：沿用 839 版的包含式判据，多语言都能命中。
-		/// 英文系统放映窗口标题含 "Slide Show"，中文系统含「放映/播放」。
-		/// 注意：本函数只回答「是不是在放映」。
-		/// 「是 Office 还是 WPS」不能靠标题区分（不同语言标题完全不同），
-		/// 要靠窗口所属进程的可执行文件路径，见 GetSlideShowProcessPathByWindow。
+		/// 放映窗口标题判定，多语言都能命中：
+		/// 英文认 "PowerPoint Slide Show" / "WPS Presentation Slide Show" 前缀，
+		/// 其它语言要求以 WPS / PowerPoint 开头且含「放映/播放」，并排除演讲者视图。
+		/// 供窗口查找的公共与各通道实现统一调用，避免各处再写宽松的包含式判据
+		/// 把无关窗口（如标题含「播放」的网页）误判成放映窗口。
+		/// 本函数只回答「是不是在放映」；区分 Office / WPS 靠进程路径。
 		/// </summary>
-		private static bool IsSlideShowTitle(string title)
+		public static bool IsSlideShowTitle(string title)
 		{
 			if (string.IsNullOrEmpty(title))
 			{
@@ -218,7 +219,7 @@ namespace PPTServiceUltra
 			return hasSlideKeyword && hasAppPrefix && !IsPresenterTitle(text);
 		}
 
-		/// <summary>演讲者视图标题判定，参照 ClassroomAnnotation 的 Native.IsPresenter。</summary>
+		/// <summary>演讲者视图标题判定：放映窗口与演讲者视图要区别对待。</summary>
 		private static bool IsPresenterTitle(string title)
 		{
 			if (string.IsNullOrEmpty(title))

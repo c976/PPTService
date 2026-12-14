@@ -217,18 +217,15 @@ namespace PPTServiceUltra
 
 		/// <summary>
 		/// 窗口是否属于演示程序进程（powerpnt / wpp / wps）。
-		///
-		/// 只在**能确证**是外部进程时才排除：进程名读不出来（权限不足等）
-		/// 时一律放行，避免真实放映窗口被误杀。标题判据本身已经很严，
-		/// 这一层只用来挡掉「播放」这种常见词命中的无关软件窗口。
+		/// 进程名取不出来时一律排除，避免验证不了归属的窗口被标题判据误命中。
 		/// </summary>
 		private static bool IsPresentationProcessWindow(IntPtr handle)
 		{
 			string processName = ProcessHelper.GetProcessNameByWindow(handle);
 			if (string.IsNullOrWhiteSpace(processName))
 			{
-				// 取不到进程名：不做硬排除。
-				return true;
+				// 取不到进程名：不能确证属于演示程序，排除。
+				return false;
 			}
 			return ProcessHelper.IsOfficeProcessName(processName) ||
 				ProcessHelper.IsWpsProcessName(processName);
@@ -252,22 +249,10 @@ namespace PPTServiceUltra
 			}
 		}
 
-		/// <summary>标题是否带「放映窗口」特征。</summary>
+		/// <summary>标题是否带「放映窗口」特征：统一走严格判据，避免无关窗口误命中。</summary>
 		private static bool LooksLikeShowWindowTitle(string title)
 		{
-			if (string.IsNullOrWhiteSpace(title))
-			{
-				return false;
-			}
-			string text = title.Trim();
-			if (text.StartsWith("WPS Presentation Slide Show", StringComparison.OrdinalIgnoreCase) ||
-				text.StartsWith("PowerPoint Slide Show", StringComparison.OrdinalIgnoreCase) ||
-				text.IndexOf("Slide Show", StringComparison.OrdinalIgnoreCase) >= 0)
-			{
-				return true;
-			}
-			return text.IndexOf("放映", StringComparison.Ordinal) >= 0 ||
-				text.IndexOf("播放", StringComparison.Ordinal) >= 0;
+			return ProcessHelper.IsSlideShowTitle(title);
 		}
 
 		private static string ReadWindowTitle(IntPtr handle)
