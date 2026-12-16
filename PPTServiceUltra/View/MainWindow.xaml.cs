@@ -446,7 +446,9 @@ namespace PPTServiceUltra
 				: PptOperator.Instance.CurrentShowPosition;
 			AnnotationController.ShowPage(page);
 			// 翻页是层级链最容易被打乱的时机：重挂 owner 链，恢复被放映窗口压低的批注层。
-			if (AnnotationBoard.UseIndependentBoardWindow)
+			// 缩略图跳页（thumbnailJump>0）是程序主动切页、不经过放映窗口重绘，
+			// 不需要抢层级，跳过以免多一次 Topmost 切换引起闪动。
+			if (AnnotationBoard.UseIndependentBoardWindow && thumbnailJump == 0)
 			{
 				AnnotationController.ApplyForegroundChain();
 			}

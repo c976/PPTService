@@ -197,6 +197,12 @@ namespace PPTServiceUltra
 			{
 				return;
 			}
+			// 板中板打开时不抢层级：此时前台是板中板自己的窗口，
+			// 重挂放映层级会打断它、还可能引起批注层闪动。
+			if (ViewHelper.BottomArea != null && ViewHelper.BottomArea.IsInnerBoardWindowShowing)
+			{
+				return;
+			}
 			_annotationWindow.FollowSlideShowWindow();
 			WindowStateHelper.SetForegroundChain(_toolbarWindow, _annotationWindow);
 		}
