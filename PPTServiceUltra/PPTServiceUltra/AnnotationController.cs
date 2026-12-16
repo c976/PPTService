@@ -224,6 +224,7 @@ namespace PPTServiceUltra
 						(Action)(() => { }), System.Windows.Threading.DispatcherPriority.Render);
 				}
 				catch { }
+				_annotationWindow.ExitFullScreenForHide();
 				_annotationWindow.Hide();
 			}
 		}

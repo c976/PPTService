@@ -2,6 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using PPTServiceUltra.Ink.Core.Windows.Shell;
 using PPTServiceUltra.Paint.DesktopMode;
 using PPTServiceUltra.Paint.Framework;
 
@@ -86,6 +87,7 @@ namespace PPTServiceUltra
 		public void CloseForController()
 		{
 			_allowClose = true;
+			ExitFullScreenForHide();
 			Close();
 		}
 
@@ -163,6 +165,13 @@ namespace PPTServiceUltra
 				Top = rect.Top / dpi;
 				Width = (rect.Right - rect.Left) / dpi;
 				Height = (rect.Bottom - rect.Top) / dpi;
+				if (!_positioned)
+				{
+					// 首次定位到放映窗口尺寸后进入全屏防护：去掉可最大化样式、
+					// 禁用 DWM 最大化过渡、锁住窗口矩形，避免系统边缘手势把
+					// 批注窗口顶成最大化并卡在半透明过渡态。StartFullScreen 幂等。
+					FullScreenHelper.StartFullScreen(this);
+				}
 				_positioned = true;
 			}
 			catch (Exception ex)
@@ -172,6 +181,16 @@ namespace PPTServiceUltra
 		}
 
 		public bool IsPositioned { get { return _positioned; } }
+
+		/// <summary>放映结束隐藏窗口时还原全屏状态，下一场放映可重新进入防护。</summary>
+		public void ExitFullScreenForHide()
+		{
+			if (_positioned)
+			{
+				FullScreenHelper.EndFullScreen(this);
+				_positioned = false;
+			}
+		}
 
 		// 只用基类的窗口级命中切换；Board 的 Mode 由 AnnotationController 里的
 		// _board.GotoXxx() 设置（挂进来的 Board 是 _board.InkBoard，不是基类自己 new 的）。
