@@ -554,6 +554,9 @@ namespace PPTServiceUltra
 
 		public void NextPage()
 		{
+			// 工具主动翻页前先摆稳层级（放映 ← 批注 ← 工具栏），让放映窗口
+			// 重绘时批注层已就位；COM 翻页事件里不再重挂，避免每次切 Topmost 闪动。
+			AnnotationController.ApplyForegroundChain();
 			if (DebugMode.IsEnabled)
 			{
 				_debugPage = Math.Min(DebugMode.SlidesCount, _debugPage + 1);
@@ -565,6 +568,7 @@ namespace PPTServiceUltra
 
 		public void PreviousPage()
 		{
+			AnnotationController.ApplyForegroundChain();
 			if (DebugMode.IsEnabled)
 			{
 				_debugPage = Math.Max(1, _debugPage - 1);

@@ -445,13 +445,10 @@ namespace PPTServiceUltra
 				? thumbnailJump
 				: PptOperator.Instance.CurrentShowPosition;
 			AnnotationController.ShowPage(page);
-			// 翻页是层级链最容易被打乱的时机：重挂 owner 链，恢复被放映窗口压低的批注层。
-			// 缩略图跳页（thumbnailJump>0）是程序主动切页、不经过放映窗口重绘，
-			// 不需要抢层级，跳过以免多一次 Topmost 切换引起闪动。
-			if (AnnotationBoard.UseIndependentBoardWindow && thumbnailJump == 0)
-			{
-				AnnotationController.ApplyForegroundChain();
-			}
+			// 这里只同步页码与批注页，不重挂层级：
+			// 翻页笔 / 放映原生翻页由演示程序自己完成，owner 链在放映开始时已建好，
+			// 翻页不会打乱它；在 COM 事件里重挂反而每次都切一次 Topmost，
+			// 是偶发闪动的来源。层级重挂只在工具主动发起翻页时做（见 PptOperator）。
 			});
 		}
 
