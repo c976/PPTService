@@ -270,7 +270,7 @@
                 <ScaleTransform ScaleX="0" ScaleY="0" />
               </TransformGroup>
             </UIElement.RenderTransform>
-            <Border Name="PenPopupRootBorder" Background="{DynamicResource Theme.PopupBackground}" CornerRadius="4" Height="192" Width="280">
+            <Border Name="PenPopupRootBorder" Background="{DynamicResource Theme.PopupBackground}" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource Theme.BorderBrush}" Height="192" Width="280">
               <StackPanel Name="PenPopupStackPanel" Orientation="Horizontal">
                 <UniformGrid Name="ThicknessGrid" Rows="3" Columns="1" VerticalAlignment="Center" Margin="32 0" RadioButton.Click="ThicknessRadioButton_OnClick">
                   <RadioButton Style="{StaticResource Style.ToggleButton.PenThickness}" pptService:ControlHelper.Geometry="{StaticResource Geometry.PenThickness.Light}" Tag="{x:Static pptService:PenSettings.PenLightWeight}" IsChecked="True" />
@@ -306,7 +306,7 @@
                 <ScaleTransform ScaleX="0" ScaleY="0" />
               </TransformGroup>
             </UIElement.RenderTransform>
-            <Border Name="EraserPopupRootBorder" Width="230" Height="100" Background="{DynamicResource Theme.PopupBackground}" CornerRadius="4">
+            <Border Name="EraserPopupRootBorder" Width="230" Height="100" Background="{DynamicResource Theme.PopupBackground}" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource Theme.BorderBrush}">
               <Slider Name="EraserSlide" Maximum="1" Style="{StaticResource Style.Slider.Eraser}" Thumb.DragStarted="EraserSlide_DragStarted" Thumb.DragCompleted="EraserSlide_DragCompleted" />
               <UIElement.Effect>
                 <DropShadowEffect BlurRadius="15" ShadowDepth="0" Opacity="0.15" />

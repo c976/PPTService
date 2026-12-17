@@ -72,7 +72,7 @@ namespace PPTServiceUltra
 
 		/// <summary>
 		/// 是否显示 PPT 加载时的转圈（圆形进度加载界面）。
-		/// true（默认）= 首次分析 PPT 时显示 LoadingView；false = 跳过该加载界面。
+		/// false（默认）= 跳过该加载界面；true = 首次分析 PPT 时显示 LoadingView。
 		/// </summary>
 		public bool ShowLoadingSpinner { get; set; }
 
@@ -133,7 +133,7 @@ namespace PPTServiceUltra
 			ShowSettingsButton = true;
 			ShowCollapseButton = true;
 			PageTurningPosition = "Default";
-			ShowLoadingSpinner = true;
+			ShowLoadingSpinner = false;
 			// 默认开启自实现批注（压感软笔 / 手势橡皮 / 板中板）。
 			UseSelfAnnotation = true;
 			Theme = ThemeManager.ThemeLight;
@@ -278,7 +278,7 @@ namespace PPTServiceUltra
 			ShowCollapseButton = true,
 			PageTurningPosition = "Default",
 			UseSelfAnnotation = true,
-			ShowLoadingSpinner = true,
+			ShowLoadingSpinner = false,
 			Theme = ThemeManager.ThemeLight,
 			AutoFadePageButtons = true,
 			ToolbarOpacity = UserConfig.DefaultToolbarOpacity,
