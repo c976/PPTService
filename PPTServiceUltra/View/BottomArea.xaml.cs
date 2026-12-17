@@ -1019,44 +1019,6 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
-		/// 屏幕物理像素坐标是否落在「弹窗或工具栏」区域内。
-		/// Office 原生批注下点击 PPT 放映窗口时 MainWindow 收不到路由事件，
-		/// 只能靠全局鼠标按下收起弹窗；仍要排除误点弹窗/工具栏本身。
-		/// </summary>
-		public bool IsScreenPointInToolArea(Point physicalScreenPoint)
-		{
-			if (IsPointInPopup(ColorDiskPopup, physicalScreenPoint) ||
-				IsPointInPopup(EraserSliderPopup, physicalScreenPoint))
-			{
-				return true;
-			}
-			if (RootGrid != null && PresentationSource.FromVisual(RootGrid) != null)
-			{
-				Point origin = RootGrid.PointToScreen(new Point(0.0, 0.0));
-				Size size = new Size(RootGrid.ActualWidth * ScreenHelper.DpiFactor,
-					RootGrid.ActualHeight * ScreenHelper.DpiFactor);
-				if (new Rect(origin, size).Contains(physicalScreenPoint))
-				{
-					return true;
-				}
-			}
-			return false;
-		}
-
-		private static bool IsPointInPopup(Popup popup, Point physicalScreenPoint)
-		{
-			FrameworkElement child = popup == null || !popup.IsOpen ? null : popup.Child as FrameworkElement;
-			if (child == null || PresentationSource.FromVisual(child) == null)
-			{
-				return false;
-			}
-			Point origin = child.PointToScreen(new Point(0.0, 0.0));
-			Size size = new Size(child.ActualWidth * ScreenHelper.DpiFactor,
-				child.ActualHeight * ScreenHelper.DpiFactor);
-			return new Rect(origin, size).Contains(physicalScreenPoint);
-		}
-
-		/// <summary>
 		/// 依据用户配置重排/显隐工具栏中央功能按钮（选择/画笔/橡皮/放大镜/板中板），
 		/// 以及左侧「创建二维码（分享）」按钮的显隐。每列宽沿用当前分辨率档位
 		/// （1366→30 / 1920→50 / 4K→100），宽度随可见按钮数自适应，
