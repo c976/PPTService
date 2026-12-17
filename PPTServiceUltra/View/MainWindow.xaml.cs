@@ -1406,26 +1406,13 @@ namespace PPTServiceUltra
 
 		private void GlobalMouseDownForOfficeAnnotation(object sender, MouseHelperEventArgs e)
 		{
+			// 保留 MouseHelper.Down 订阅链路：实测证明这条订阅对右键恢复工具栏是必需的，
+			// 移除会导致右键菜单后工具栏消失且重新放映也回不来。
+			// 弹窗关闭不再在这里按坐标判定，改由弹窗宿主窗口的 Deactivated 事件统一处理。
 			if (UserConfigManager.Load().UseSelfAnnotation)
 			{
 				return;
 			}
-			BottomArea area = ViewHelper.BottomArea;
-			if (area == null || !area.HasOpenToolPopup)
-			{
-				return;
-			}
-			double factor = ScreenHelper.DpiFactor;
-			if (factor <= 0.0)
-			{
-				factor = 1.0;
-			}
-			Point screen = new Point(e.MousePoint.X * factor, e.MousePoint.Y * factor);
-			if (area.IsScreenPointInToolArea(screen))
-			{
-				return;
-			}
-			area.CloseToolPopups();
 		}
 
 		private void MainWindow_PreviewMouseDown(object sender, MouseButtonEventArgs e)
