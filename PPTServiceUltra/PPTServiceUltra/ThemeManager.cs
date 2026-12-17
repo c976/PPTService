@@ -46,6 +46,7 @@ namespace PPTServiceUltra
 		private static readonly string[] ContentKeys =
 		{
 			"Theme.SliderBackground",       // 清屏滑杆轨道
+			"Theme.EraserPopupBackground",  // 清屏滑杆弹窗外层底板（与轨道同色系，独立于颜色盘）
 			"Theme.PrimaryText",            // 页码 / 主要文字
 			"Theme.HintText",               // 滑杆提示 / 次要文字
 			"Theme.BorderBrush",            // 面板描边
@@ -179,6 +180,7 @@ namespace PPTServiceUltra
 				if (dark)
 				{
 					SetContent("Theme.SliderBackground", 0x4A, 0x4A, 0x52);
+					SetContent("Theme.EraserPopupBackground", 0x2B, 0x2B, 0x31);
 					Set("Theme.BorderBrush", 0x80, 0xB0, 0xB0, 0xB0);
 					SetContent("Theme.SettingsBackground", 0x23, 0x23, 0x28);
 					SetContent("Theme.SettingsForeground", 0xF0, 0xF0, 0xF0);
@@ -190,6 +192,7 @@ namespace PPTServiceUltra
 				else
 				{
 					SetContent("Theme.SliderBackground", 0xEB, 0xEB, 0xED);
+					SetContent("Theme.EraserPopupBackground", 0xEB, 0xEB, 0xED);
 					Set("Theme.BorderBrush", 0x80, 0x66, 0x66, 0x66);
 					SetContent("Theme.SettingsBackground", 0xFF, 0xFF, 0xFF);
 					SetContent("Theme.SettingsForeground", 0x1A, 0x1A, 0x1A);
