@@ -209,8 +209,11 @@ namespace PPTServiceUltra
 
 		private void MainWindow_Loaded(object sender, RoutedEventArgs e)
 		{
+			// Office 原生批注下点击 PPT 放映窗口不会进入本窗口的路由事件，
+			// 用全局鼠标按下兜底收起工具栏弹窗（处理器内部只在该模式生效）。
 			if (MouseHelper.Instance != null)
 			{
+				MouseHelper.Instance.Down += GlobalMouseDownForOfficeAnnotation;
 				// PowerPoint 放映时右键会弹出原生菜单，菜单/焦点切换可能把附着的
 				// 工具栏压到放映窗口后面；这里用全局右键轮询做兜底恢复。
 				MouseHelper.Instance.RightDown += RecoverToolbarAfterPptContextMenu;
@@ -1399,6 +1402,30 @@ namespace PPTServiceUltra
 					}
 				});
 			});
+		}
+
+		private void GlobalMouseDownForOfficeAnnotation(object sender, MouseHelperEventArgs e)
+		{
+			if (UserConfigManager.Load().UseSelfAnnotation)
+			{
+				return;
+			}
+			BottomArea area = ViewHelper.BottomArea;
+			if (area == null || !area.HasOpenToolPopup)
+			{
+				return;
+			}
+			double factor = ScreenHelper.DpiFactor;
+			if (factor <= 0.0)
+			{
+				factor = 1.0;
+			}
+			Point screen = new Point(e.MousePoint.X * factor, e.MousePoint.Y * factor);
+			if (area.IsScreenPointInToolArea(screen))
+			{
+				return;
+			}
+			area.CloseToolPopups();
 		}
 
 		private void MainWindow_PreviewMouseDown(object sender, MouseButtonEventArgs e)
