@@ -306,7 +306,7 @@
                 <ScaleTransform ScaleX="0" ScaleY="0" />
               </TransformGroup>
             </UIElement.RenderTransform>
-            <Border Name="EraserPopupRootBorder" Width="230" Height="100" Background="{DynamicResource Theme.EraserPopupBackground}" CornerRadius="4">
+            <Border Name="EraserPopupRootBorder" Width="230" Height="100" Background="{DynamicResource Theme.PopupBackground}" CornerRadius="4">
               <Slider Name="EraserSlide" Maximum="1" Style="{StaticResource Style.Slider.Eraser}" Thumb.DragStarted="EraserSlide_DragStarted" Thumb.DragCompleted="EraserSlide_DragCompleted" />
             </Border>
           </Grid>
