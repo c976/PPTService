@@ -209,29 +209,62 @@ namespace PPTServiceUltra
 
 		public static void Hide()
 		{
+			// 结束放映的清理必须逐项兜底：本方法由 ShowEnd 的 BeginInvoke 回调调用，
+			// 外层 TryCatchAction 只包住「投递委托」这一步，回调内抛出的异常它抓不到，
+			// 会导致后续 ResetModeToMouse 等整条链中断。任一步失败都不能挡住其余清理。
 			if (_board != null)
 			{
-				// 结束放映时清掉本场【所有页】批注（ClearSlides），
-				// 而不是留到下次放映 Reset 才清；也不是只清当前页（CleanInk）。
-				_board.ClearSlides();
-				if (_board.InkBoard != null)
+				// 清掉本场【所有页】批注（ClearSlides），不是只清当前页（CleanInk）。
+				try
 				{
-					_board.InkBoard.Visibility = Visibility.Collapsed;
+					_board.ClearSlides();
+				}
+				catch (Exception ex)
+				{
+					Log.WriteError("AnnotationController.Hide ClearSlides: " + ex.Message);
+				}
+				try
+				{
+					if (_board.InkBoard != null)
+					{
+						_board.InkBoard.Visibility = Visibility.Collapsed;
+					}
+				}
+				catch (Exception ex)
+				{
+					Log.WriteError("AnnotationController.Hide Collapse: " + ex.Message);
 				}
 			}
 			if (UseIndependentBoardWindow && _annotationWindow != null)
 			{
-				// 先泵一帧渲染，把「已清空」的空白画面真正画出来，再隐藏窗口。
-				// 否则 Hide() 缓存的最后一帧仍带笔迹，下次放映 Show() 会先闪出
-				// 上一场的旧笔迹、再重绘成空白 —— 即用户所见「笔迹一闪而过」。
+				PptAnnotationWindow win = _annotationWindow;
+				// 先把批注窗口切回穿透态：即使 Hide 失败，也不会继续吃掉写字/触控输入，
+				// 避免「结束放映后批注窗口残留且还能写」。
+				try
+				{
+					win.SetPenetration(true);
+				}
+				catch (Exception ex)
+				{
+					Log.WriteError("AnnotationController.Hide SetPenetration: " + ex.Message);
+				}
+				// 泵一帧渲染，让「已清空」的空白画面真正画出来再隐藏，避免下场闪旧笔迹。
 				try
 				{
 					System.Windows.Application.Current.Dispatcher.Invoke(
 						(Action)(() => { }), System.Windows.Threading.DispatcherPriority.Render);
 				}
 				catch { }
-				_annotationWindow.ExitFullScreenForHide();
-				_annotationWindow.Hide();
+				// 还原全屏样式（内部已吞异常）；失败也不阻断隐藏。
+				win.ExitFullScreenForHide();
+				try
+				{
+					win.Hide();
+				}
+				catch (Exception ex)
+				{
+					Log.WriteError("AnnotationController.Hide HideWindow: " + ex.Message);
+				}
 			}
 		}
 

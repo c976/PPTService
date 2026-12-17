@@ -62,6 +62,9 @@ namespace PPTServiceUltra
 			// 关闭保护：Alt+F4 / 系统菜单关闭都不允许（与 MainWindow 一致）；
 			// 只有程序主动调 CloseForController() 才放行。
 			Closing += (s, e) => { if (!_allowClose) e.Cancel = true; };
+			// 窗口真正关闭后通知控制器清空引用：此前 WindowClosed 只声明/订阅、
+			// 从未触发，导致已关闭窗口的引用一直留着，下次放映复用失效对象。
+			Closed += (s, e) => WindowClosed?.Invoke(this, EventArgs.Empty);
 			SourceInitialized += (s, e) =>
 			{
 				ApplyTaskbarVisibilityFix();
@@ -185,9 +188,25 @@ namespace PPTServiceUltra
 		/// <summary>放映结束隐藏窗口时还原全屏状态，下一场放映可重新进入防护。</summary>
 		public void ExitFullScreenForHide()
 		{
-			if (_positioned)
+			if (!_positioned)
+			{
+				return;
+			}
+			// 必须在内部兜底异常：窗口若被系统边缘手势（贴靠/最大化覆盖层）置于异常态，
+			// EndFullScreen 里的 SetWindowPlacement / TransformFromDevice 会抛异常。
+			// 此前它直接外抛，会挡住调用方随后的 Hide()/Close()，导致批注窗口残留且仍可书写。
+			try
 			{
 				FullScreenHelper.EndFullScreen(this);
+			}
+			catch (Exception ex)
+			{
+				Log.WriteError("PptAnnotationWindow.ExitFullScreenForHide: " + ex.Message);
+			}
+			finally
+			{
+				// 无论还原是否成功都复位：下一场放映会重新走 StartFullScreen 建立防护，
+				// 避免带着已失效的 attached 属性进入下一场。
 				_positioned = false;
 			}
 		}
