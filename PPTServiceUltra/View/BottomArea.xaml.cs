@@ -53,6 +53,9 @@ namespace PPTServiceUltra
 		/// 因此不与 StaysOpen 自动收起产生竞态（修复「滑杆已开时再点橡皮无法收起」的老 bug）。</summary>
 		private bool _eraserSliderOpen;
 
+		/// <summary>弹窗打开期间是否已挂宿主窗口的 Deactivated（失焦关弹窗）。</summary>
+		private bool _popupDeactivatedHooked;
+
 		/// <summary>设置项：是否在结束放映旁边显示收起工具栏按钮。</summary>
 		private bool _collapseButtonVisible = true;
 
@@ -562,9 +565,47 @@ namespace PPTServiceUltra
 		private void EraserSliderPopup_OnOpened(object sender, EventArgs e)
 		{
 			EraserSlide.Value = 0.0;
+			HookPopupDeactivated();
 			// 与颜色窗口同款的打开动画（Scale 0→1 + BackEase 回弹）。
 			// KeyFrame 从 Value=0 起，重复打开也会重新播放，无需手动重置 ScaleTransform。
 			(Resources["ShowEraserSliderStoryBoard"] as Storyboard)?.Begin();
+		}
+
+		/// <summary>
+		/// 弹窗打开时挂宿主窗口的 Deactivated：点击放映画面/其它窗口会让工具栏失焦，
+		/// 此时自动收起颜色盘和滑杆。用事件驱动替代全屏坐标轮询来判定「点了弹窗外」。
+		/// 先退再挂，避免重复打开时叠加多个 handler。
+		/// </summary>
+		private void HookPopupDeactivated()
+		{
+			Window window = Window.GetWindow(this);
+			if (window == null)
+			{
+				return;
+			}
+			window.Deactivated -= PopupHostWindow_Deactivated;
+			window.Deactivated += PopupHostWindow_Deactivated;
+			_popupDeactivatedHooked = true;
+		}
+
+		private void PopupHostWindow_Deactivated(object sender, EventArgs e)
+		{
+			CloseToolPopups();
+		}
+
+		/// <summary>弹窗关闭后退订 Deactivated，避免窗口后续每次失焦都空跑一次关弹窗。</summary>
+		private void UnhookPopupDeactivated()
+		{
+			if (!_popupDeactivatedHooked)
+			{
+				return;
+			}
+			Window window = Window.GetWindow(this);
+			if (window != null)
+			{
+				window.Deactivated -= PopupHostWindow_Deactivated;
+			}
+			_popupDeactivatedHooked = false;
 		}
 
 		/// <summary>橡皮模式下再点橡皮：滑杆已开则收起，未开则弹出。
@@ -638,6 +679,7 @@ namespace PPTServiceUltra
 				: PptOperator.Instance.PointerColor;
 			SyncPenSelectionStates(pointerColor);
 			EraserSliderPopup.IsOpen = false;
+			HookPopupDeactivated();
 			(Resources["ShowColorDiskStoryBoard"] as Storyboard)?.Begin();
 		}
 
@@ -952,6 +994,8 @@ namespace PPTServiceUltra
 		/// </summary>
 		public void CloseToolPopups()
 		{
+			bool wasOpen = ColorDiskPopup != null && ColorDiskPopup.IsOpen ||
+				EraserSliderPopup != null && EraserSliderPopup.IsOpen;
 			if (ColorDiskPopup != null)
 			{
 				ColorDiskPopup.IsOpen = false;
@@ -959,6 +1003,12 @@ namespace PPTServiceUltra
 			if (EraserSliderPopup != null)
 			{
 				EraserSliderPopup.IsOpen = false;
+			}
+			// 只有确实有弹窗被关闭时才退订；避免其它路径（如工具栏初始化）空调用
+			// 影响尚未打开的弹窗的失焦监听。
+			if (wasOpen)
+			{
+				UnhookPopupDeactivated();
 			}
 		}
 

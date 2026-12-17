@@ -306,7 +306,7 @@
                 <ScaleTransform ScaleX="0" ScaleY="0" />
               </TransformGroup>
             </UIElement.RenderTransform>
-            <Border Name="EraserPopupRootBorder" Width="230" Height="100" Background="{DynamicResource Theme.PopupBackground}" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource Theme.BorderBrush}">
+            <Border Name="EraserPopupRootBorder" Width="230" Height="100" Background="{DynamicResource Theme.PopupBackground}" CornerRadius="8">
               <Slider Name="EraserSlide" Maximum="1" Style="{StaticResource Style.Slider.Eraser}" Thumb.DragStarted="EraserSlide_DragStarted" Thumb.DragCompleted="EraserSlide_DragCompleted" />
               <UIElement.Effect>
                 <DropShadowEffect BlurRadius="15" ShadowDepth="0" Opacity="0.15" />
