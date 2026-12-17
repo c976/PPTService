@@ -2,7 +2,6 @@ using System;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
-using PPTServiceUltra.Ink.Core.Windows.Shell;
 using PPTServiceUltra.Paint.DesktopMode;
 using PPTServiceUltra.Paint.Framework;
 
@@ -19,7 +18,6 @@ namespace PPTServiceUltra
 	/// </summary>
 	internal class PptAnnotationWindow : DesktopBoardWindow
 	{
-		private bool _positioned;
 		private bool _allowClose;
 
 		/// <summary>窗口被程序主动关闭（放映结束/重置）而非用户 Alt+F4 时通知控制器清空引用。</summary>
@@ -90,7 +88,6 @@ namespace PPTServiceUltra
 		public void CloseForController()
 		{
 			_allowClose = true;
-			ExitFullScreenForHide();
 			Close();
 		}
 
@@ -168,46 +165,13 @@ namespace PPTServiceUltra
 				Top = rect.Top / dpi;
 				Width = (rect.Right - rect.Left) / dpi;
 				Height = (rect.Bottom - rect.Top) / dpi;
-				if (!_positioned)
-				{
-					// 首次定位到放映窗口尺寸后进入全屏防护：去掉可最大化样式、
-					// 禁用 DWM 最大化过渡、锁住窗口矩形，避免系统边缘手势把
-					// 批注窗口顶成最大化并卡在半透明过渡态。StartFullScreen 幂等。
-					FullScreenHelper.StartFullScreen(this);
-				}
-				_positioned = true;
+				// 不做全屏样式改造、不挂 WM_WINDOWPOSCHANGING 钩子：窗口保持透明无边框
+				// 的普通形态，尺寸只在事件时机对齐放映窗口。边缘手势的 Snap 消息因而
+				// 不与任何位置钩子竞争，避免卡在系统的最大化/亚克力过渡态。
 			}
 			catch (Exception ex)
 			{
 				Log.WriteError("PptAnnotationWindow.FollowSlideShowWindow: " + ex.Message);
-			}
-		}
-
-		public bool IsPositioned { get { return _positioned; } }
-
-		/// <summary>放映结束隐藏窗口时还原全屏状态，下一场放映可重新进入防护。</summary>
-		public void ExitFullScreenForHide()
-		{
-			if (!_positioned)
-			{
-				return;
-			}
-			// 必须在内部兜底异常：窗口若被系统边缘手势（贴靠/最大化覆盖层）置于异常态，
-			// EndFullScreen 里的 SetWindowPlacement / TransformFromDevice 会抛异常。
-			// 此前它直接外抛，会挡住调用方随后的 Hide()/Close()，导致批注窗口残留且仍可书写。
-			try
-			{
-				FullScreenHelper.EndFullScreen(this);
-			}
-			catch (Exception ex)
-			{
-				Log.WriteError("PptAnnotationWindow.ExitFullScreenForHide: " + ex.Message);
-			}
-			finally
-			{
-				// 无论还原是否成功都复位：下一场放映会重新走 StartFullScreen 建立防护，
-				// 避免带着已失效的 attached 属性进入下一场。
-				_positioned = false;
 			}
 		}
 

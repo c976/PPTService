@@ -255,8 +255,6 @@ namespace PPTServiceUltra
 						(Action)(() => { }), System.Windows.Threading.DispatcherPriority.Render);
 				}
 				catch { }
-				// 还原全屏样式（内部已吞异常）；失败也不阻断隐藏。
-				win.ExitFullScreenForHide();
 				try
 				{
 					win.Hide();
