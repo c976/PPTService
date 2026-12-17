@@ -236,12 +236,34 @@ namespace PPTServiceUltra
 				System.Environment.Exit(0);
 				return;
 			}
-			SetActive((IntPtr)_app.HWND);
+			// 结束放映时把焦点交还放映窗口，让 ESC / 退出由演示程序处理。
+			// 不能裸读 _app.HWND：运行期 COM 自愈（连续失败断开、TryCleanComObject）
+			// 会把 _app 置空，此时点「结束放映」就抛空引用，且异常发生在
+			// TryCatchAction 之外，会中断整个退出流程（放映结束不了）。
+			// 放映窗口句柄另存于 SlideShowWindowIntPtr，用它兜底并整体保护。
+			try
+			{
+				IntPtr hwnd = _app != null ? (IntPtr)_app.HWND : SlideShowWindowIntPtr;
+				if (hwnd != IntPtr.Zero)
+				{
+					SetActive(hwnd);
+				}
+			}
+			catch (Exception ex)
+			{
+				Log.WriteError("ComPptDriver.Exit SetActive: " + ex.Message);
+			}
 			SyntacticSugar.TryCatchAction(() =>
 			{
 				Task.Run(() =>
 				{
 					PptAnalyzer.StopAnalyzeAllAsyn();
+					// 同样保护：_slideShowWindow 也可能已被自愈逻辑置空，
+					// 后台线程上的空引用无人捕获，会静默吞掉「结束放映」。
+					if (_slideShowWindow == null)
+					{
+						return;
+					}
 					_slideShowWindow.View.Exit();
 				});
 			});

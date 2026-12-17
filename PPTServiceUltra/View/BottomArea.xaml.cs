@@ -288,9 +288,14 @@ namespace PPTServiceUltra
 
 		public void InitializeBottomArea()
 		{
-			// 每场放映开始都回到「鼠标」态：既保证工具栏视觉与 AnnotationController
-			// 的模式一致，也避免上一场遗留的笔/橡皮选中态。
-			UpdateButtonState(PpSlideShowPointerType.ppSlideShowPointerNone);
+			// 按 AnnotationController 的真值源同步工具栏视觉，而不是无条件写死「鼠标」。
+			// 放映开始分两次 UI 调度：先 Show() 让工具栏可见，随后才执行本方法 +
+			// SetEnabled()。用户在这段间隙切到笔/橡皮开始书写时，真值源已是 Pen/Eraser，
+			// 若这里强行 UpdateButtonState(None)，工具栏视觉被打回鼠标，而后续
+			// SetEnabled → SetMode(_currentMode) 只切底层批注层、不改工具栏视觉，
+			// 就出现「正在用笔写、工具栏却显示鼠标」的不一致。
+			// 正常开场真值源已在 ShowEnd 复位为 Mouse，同步结果仍是鼠标态，行为不变。
+			UpdateButtonState(ModeToPointerType(AnnotationController.CurrentMode));
 		}
 
 		private void Select_OnClick(object sender, RoutedEventArgs e)
