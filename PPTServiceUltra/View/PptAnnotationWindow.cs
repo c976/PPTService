@@ -9,14 +9,19 @@ namespace PPTServiceUltra
 {
 	/// <summary>
 	/// 独立透明批注窗口。
-	/// 继承 PPTServiceUltra.Ink 里现成的 DesktopBoardWindow（= 桌面批注软件自带的
-	/// PerformanceDesktopTransparentWindow + Board 组合），DWM 开启时用
-	/// WindowChrome + WS_EX_LAYERED 纯透明背景，靠 WS_EX_TRANSPARENT 位切换命中：
+	/// 直接继承透明窗口基类 PerformanceDesktopTransparentWindow（不再经过
+	/// DesktopBoardWindow），DWM 开启时用 WindowChrome + WS_EX_LAYERED 纯透明背景，
+	/// 靠 WS_EX_TRANSPARENT 位切换命中：
 	/// - 鼠标模式 SetTransparentHitThrough()（整窗穿透到 PPT）；
 	/// - 笔/橡皮 SetTransparentNotHitThrough()（整窗捕获输入写字）。
 	/// 与工具栏 MainWindow 分离，故窗口级穿透不会误伤工具栏按钮。
+	///
+	/// 不继承 DesktopBoardWindow 的原因：其构造会设 Topmost=true，Loaded 还会走
+	/// UpdateWindowPosition → FullScreenHelper.StartFullScreen 挂全屏位置钩子。
+	/// 窗口本身只需要透明 + 命中切换，不需要那套桌面批注的全屏改造；绕过它能避免
+	/// 系统边缘手势与全屏钩子竞争、卡在最大化过渡态。
 	/// </summary>
-	internal class PptAnnotationWindow : DesktopBoardWindow
+	internal class PptAnnotationWindow : PerformanceDesktopTransparentWindow
 	{
 		private bool _allowClose;
 
