@@ -35,7 +35,10 @@ namespace PPTServiceUltra.Paint.DesktopMode
 			WindowChrome.SetWindowChrome(this, new WindowChrome
 			{
 				GlassFrameThickness = WindowChrome.GlassFrameCompleteThickness,
-				CaptionHeight = 0.0
+				CaptionHeight = 0.0,
+				CornerRadius = default(CornerRadius),
+				ResizeBorderThickness = default(Thickness),
+				UseAeroCaptionButtons = false
 			});
 			FrameworkElementFactory frameworkElementFactory = new FrameworkElementFactory(typeof(Border));
 			frameworkElementFactory.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));

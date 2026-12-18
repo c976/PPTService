@@ -65,7 +65,9 @@ namespace PPTServiceUltra
 			Closed += (s, e) => WindowClosed?.Invoke(this, EventArgs.Empty);
 			SourceInitialized += (s, e) =>
 			{
-				ApplyTaskbarVisibilityFix();
+				// 【临时实验】暂不改写窗口样式位（TOOLWINDOW / APPWINDOW / TOPMOST），
+				// 用于验证多点触控边缘手势卡在亚克力过渡态是否由这些样式改写引起。
+				// ApplyTaskbarVisibilityFix();
 				IntPtr hwnd = new WindowInteropHelper(this).Handle;
 				if (hwnd == IntPtr.Zero) return;
 				HwndSource src = HwndSource.FromHwnd(hwnd);
@@ -108,8 +110,8 @@ namespace PPTServiceUltra
 				WindowInteropHelper helper = new WindowInteropHelper(this);
 				helper.EnsureHandle();
 				helper.Owner = hwnd;
-				// 设置 native Owner 后 WPF 可能重新加上 WS_EX_APPWINDOW，任务栏图标会回来。
-				ApplyTaskbarVisibilityFix();
+				// 【临时实验】暂不改写窗口样式位，见 SourceInitialized 处的说明。
+				// ApplyTaskbarVisibilityFix();
 			}
 			catch (Exception ex)
 			{
