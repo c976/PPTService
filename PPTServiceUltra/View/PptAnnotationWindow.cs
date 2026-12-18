@@ -134,6 +134,10 @@ namespace PPTServiceUltra
 				uint exStyle = WindowsApi.GetWindowLong(hwnd, WindowsApi.WindowFlags.GwlExstyle);
 				exStyle |= WindowsApi.WindowFlags.WsExToolWindow;
 				exStyle &= ~WindowsApi.WindowFlags.WsExAppWindow;
+				// 清掉原生 WS_EX_TOPMOST：层级只靠 owner 链维持，不进全局置顶组。
+				// 基类 DesktopBoardWindow 构造设过 Topmost=true，派生构造与 SetForegroundChain
+				// 只改 WPF 的 Topmost 属性，原生样式位可能残留；与工具栏窗口保持一致显式清掉。
+				exStyle &= ~WindowsApi.WindowFlags.WsExTopmost;
 				WindowsApi.SetWindowLong(hwnd, WindowsApi.WindowFlags.GwlExstyle, exStyle);
 				// SWP_NOSIZE|NOMOVE|NOZORDER|NOACTIVATE|FRAMECHANGED：位置与 z 序保持不变。
 				WindowsApi.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0037);
