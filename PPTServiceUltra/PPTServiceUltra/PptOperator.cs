@@ -564,6 +564,9 @@ namespace PPTServiceUltra
 				return;
 			}
 			Active.NextPage();
+			// 缩略图导出期间周期页码同步被暂停；翻页命令完成后补一次同步。
+			// 放在 Active.NextPage() 之后，避免 300ms tick 抢在 PPT 真正切页前消费请求。
+			PptAnalyzer.RequestManualPageSync();
 		}
 
 		public void PreviousPage()
@@ -576,6 +579,7 @@ namespace PPTServiceUltra
 				return;
 			}
 			Active.PreviousPage();
+			PptAnalyzer.RequestManualPageSync();
 		}
 
 		public void Exit()
@@ -599,6 +603,8 @@ namespace PPTServiceUltra
 				return;
 			}
 			Active.GotoSlide(index);
+			// 跳转页是权威页码：导出期间直接用它刷新，避免再读滞后的 COM。
+			PptAnalyzer.RequestManualPageSync(index);
 		}
 
 		public void SetPointerColor(int color)

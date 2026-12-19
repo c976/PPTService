@@ -688,9 +688,14 @@ namespace PPTServiceUltra
 
 		public void UpdatePageIndex()
 		{
-			// 全量导出期间跳过页码 COM 读取：Slide.Export 正占演示程序主线程，
-			// 此时读页码要和导出排队，拖慢点击/书写。导出结束后下一次 tick 自动恢复。
-			if (PptAnalyzer.IsExportingAll)
+			// 全量导出期间跳过周期页码 COM 读取：Slide.Export 正占演示程序主线程，
+			// 此时读页码要和导出排队，拖慢点击/书写。
+			// 但用户主动翻页是明确操作，补一次同步：
+			// - Next/Previous：manualPage=0，下面读一次 COM 取真实页码；
+			// - GotoSlide：manualPage 是权威目标页，直接采用，不再读 COM。
+			// 导出结束后下一次 tick 自动恢复常规刷新。
+			int manualPage = PptAnalyzer.ConsumeManualPageSync();
+			if (PptAnalyzer.IsExportingAll && manualPage < 0)
 			{
 				return;
 			}
@@ -712,7 +717,8 @@ namespace PPTServiceUltra
 					InitListBoxItem();
 				}
 
-				_currentPageIndex = PptOperator.Instance.CurrentShowPosition;
+				// 手动 GotoSlide 使用权威目标页；手动上/下页和无手动请求时仍读 COM。
+				_currentPageIndex = manualPage > 0 ? manualPage : PptOperator.Instance.CurrentShowPosition;
 				if (_currentPageIndex <= PptOperator.Instance.SlidesCount)
 				{
 					if (_currentPageIndex <= 0)

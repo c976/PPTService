@@ -30,6 +30,12 @@ namespace PPTServiceUltra
 		/// </summary>
 		public static bool IsExportingAll;
 
+		// 全量导出期间周期页码同步会被暂停。用户主动翻页时请求一次额外同步，
+		// 用一次性 COM 读取弥补暂停造成的页码滞后；GotoSlide 已知目标页时直接用目标页，
+		// 避免导出期间的 COM 读取拿到旧页码。
+		private static int _manualPageSyncPending;
+		private static int _manualPageSyncPage;
+
 		public static bool IsBreakExport;
 
 		private static int _waitTime = 999;
@@ -235,6 +241,39 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
+		/// 导出期间用户手动翻页时请求一次页码同步。next/previous 没有权威目标页，传 0；
+		/// goto 已知目标页，传目标页，避免导出期间 COM 读取滞后把页码改回旧值。
+		/// </summary>
+		public static void RequestManualPageSync(int page = 0)
+		{
+			if (!IsExportingAll)
+			{
+				return;
+			}
+			_manualPageSyncPage = page > 0 ? page : 0;
+			Interlocked.Exchange(ref _manualPageSyncPending, 1);
+		}
+
+		/// <summary>消费导出期间手动翻页的页码同步请求，返回权威页码（0 表示需重新读 COM）。</summary>
+		public static int ConsumeManualPageSync()
+		{
+			if (Interlocked.Exchange(ref _manualPageSyncPending, 0) == 0)
+			{
+				return -1;
+			}
+			int page = _manualPageSyncPage;
+			_manualPageSyncPage = 0;
+			return page;
+		}
+
+		/// <summary>新放映/结束放映时清掉上一场遗留的手动同步请求。</summary>
+		public static void CancelManualPageSync()
+		{
+			Interlocked.Exchange(ref _manualPageSyncPending, 0);
+			_manualPageSyncPage = 0;
+		}
+
+		/// <summary>
 		/// 只导出「当前可视区域附近」的缩略图（后台线程，不阻塞 UI）。
 		///
 		/// 用户反馈：196 页 PPT 点开缩略图面板就卡。根因是面板展开时调
@@ -382,6 +421,7 @@ namespace PPTServiceUltra
 			// 新一场放映：停掉上一场可能还在跑的全量后台导出线程，
 			// 免得它继续往旧目录写图、和新一场的导出抢 COM 主线程。
 			StopExportAllAsync();
+			CancelManualPageSync();
 			try
 			{
 				// 用户要求：**每放映一次就重新读取缩略图，不管是不是同一个文件、
