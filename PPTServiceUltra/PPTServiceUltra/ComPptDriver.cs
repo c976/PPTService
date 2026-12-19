@@ -537,8 +537,11 @@ namespace PPTServiceUltra
 				{
 					CreatePowerPointApplication();
 				}
-				// 走到这里说明本轮 COM 探测成功，清零连续失败计数。
-				_consecutiveComFailures = 0;
+				// 连续失败计数不在开头清零：InitializeControl() / SelfHealStuckShowingState()
+				// 等后续 COM 调用仍可能失败（如 RPC 服务器不可用 0x800706BA）。
+				// 若在这里就清零，下一轮 catch 又从 0 累加到 1，永远到不了
+				// MaxConsecutiveComFailures，断开绑定降级永不触发、看门狗也不切通道，
+				// 卡死在 COM → 此后放映都不出工具栏。清零只在整轮探测成功后进行（见 try 末尾）。
 				InitializeControl();
 				if (IsShowing)
 				{
@@ -575,6 +578,8 @@ namespace PPTServiceUltra
 					}
 					_clearEmptyPowerPointTimer.Stop();
 				}
+				// 整轮 COM 探测成功完成，才清零连续失败计数。
+				_consecutiveComFailures = 0;
 			}
 			catch (COMException ex) when (ex.HResult == unchecked((int)0x80048010))
 			{
