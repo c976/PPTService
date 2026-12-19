@@ -688,6 +688,12 @@ namespace PPTServiceUltra
 
 		public void UpdatePageIndex()
 		{
+			// 全量导出期间跳过页码 COM 读取：Slide.Export 正占演示程序主线程，
+			// 此时读页码要和导出排队，拖慢点击/书写。导出结束后下一次 tick 自动恢复。
+			if (PptAnalyzer.IsExportingAll)
+			{
+				return;
+			}
 			SyntacticSugar.TryCatchAction(() =>
 			{
 				// 缩略图列表项数与实际页数不一致时重建。

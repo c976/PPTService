@@ -265,6 +265,20 @@ namespace PPTServiceUltra
 			// 这里不用公共的 ProcessHelper.FindSlideShowWindow()：它在「窗口接近全屏且带 Owner」
 			// 时会把最大化的编辑窗口误判成放映窗口，工具栏会绑到编辑窗口且停不下来。
 			IntPtr wpsShowHwnd = FindShowWindowForWindowOnly();
+			// 全量导出期间 Slide.Export 正占演示程序主线程，跳过本轮全部重 COM 探测
+			// （TryBindBestApplication / GetProperty / 页码 / 页数），只保留窗口判活。
+			// 窗口消失照常发 ShowEnd + 标记边沿，避免导出期间结束放映被漏掉。
+			if (PptAnalyzer.IsExportingAll)
+			{
+				if (wpsShowHwnd == IntPtr.Zero)
+				{
+					MarkShowWindowGoneIfNeeded();
+					RaiseShowEndIfNeeded();
+					_windowOnlyShowing = false;
+					_hwnd = IntPtr.Zero;
+				}
+				return;
+			}
 			if (_windowOnlyShowing && wpsShowHwnd == IntPtr.Zero)
 			{
 				MarkShowWindowGoneIfNeeded();

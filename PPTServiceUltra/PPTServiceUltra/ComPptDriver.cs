@@ -524,6 +524,14 @@ namespace PPTServiceUltra
 
 		private void CheckPowerPointProcess()
 		{
+			// 全量导出期间 Slide.Export 正占演示程序主线程，跳过本轮 COM 探测
+			// （InitializeControl / SelfHealStuckShowingState 等），避免和导出抢主线程。
+			// 本通道的放映开始/结束靠 COM 事件（SlideShowBegin/End），导出期间照常到达；
+			// 导出结束后探测立即恢复，几秒的兜底延迟可接受。
+			if (PptAnalyzer.IsExportingAll)
+			{
+				return;
+			}
 			if (!ProcessHelper.HasPowerPointProcess())
 			{
 				return;

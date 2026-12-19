@@ -256,6 +256,20 @@ namespace PPTServiceUltra
 
 		private void PollOnceCore()
 		{
+			// 全量导出期间 Slide.Export 正占演示程序主线程，跳过本轮全部重 COM 探测
+			// （BindApplications / GetProperty / 页码 / 页数 / 缩略图初始化），
+			// 只保留窗口判活：标题+进程名查找是纯窗口 API，不碰 COM。
+			// 窗口消失照常发 ShowEnd，避免导出期间结束放映被漏掉导致 IsShowing 卡死。
+			if (PptAnalyzer.IsExportingAll)
+			{
+				IntPtr exportHwnd = FindShowWindowByShowTitle();
+				if (exportHwnd == IntPtr.Zero)
+				{
+					RaiseShowEndIfNeeded();
+					_slideShowWindow = null;
+				}
+				return;
+			}
 			// 参照同类实现：每次都重新取 Application，不长期持有缓存的 RCW。
 			// 原因：本机 COM 损坏时，早先缓存的 RCW 会因共享身份计数被提前释放，
 			// 后续再访问同一对象会报"COM 对象已分离"→ 放映窗口永远取不到、

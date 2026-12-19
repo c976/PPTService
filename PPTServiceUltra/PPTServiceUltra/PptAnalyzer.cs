@@ -23,6 +23,13 @@ namespace PPTServiceUltra
 		/// <summary>停止全量后台导出的标志。</summary>
 		private static bool _isBreakExportAll;
 
+		/// <summary>
+		/// 全量后台导出是否正在进行。导出期间 Slide.Export 是服务端 COM 调用、占演示程序主线程，
+		/// 各通道据此跳过「周期性读页码/页数」这类重 COM 探测，避免和导出抢主线程导致点击/书写延迟；
+		/// 窗口判活（放映结束检测）不依赖此标志，照常运行。
+		/// </summary>
+		public static bool IsExportingAll;
+
 		public static bool IsBreakExport;
 
 		private static int _waitTime = 999;
@@ -162,6 +169,9 @@ namespace PPTServiceUltra
 					{
 						return;
 					}
+					// 从这里开始真正逐页调 Slide.Export（占演示程序主线程），置位让各通道
+					// 跳过周期性页码 COM 探测，避免和导出抢主线程。finally 中复位。
+					IsExportingAll = true;
 					int total = PptOperator.Instance.SlidesCount;
 					string path = PptOperator.Instance.PptFilePath;
 					int center = Math.Min(Math.Max(CurrentShowPosition, 1), total);
@@ -204,6 +214,7 @@ namespace PPTServiceUltra
 				}
 				finally
 				{
+				   IsExportingAll = false;
 				   _isBreakExportAll = false;
 				}
 			})

@@ -116,7 +116,10 @@ namespace PPTServiceUltra
 				// 第二级：标题同时含「放映特征」与本场演示文稿文件名（ROT 通道同思路）。
 				hwnd = FindShowWindowByShowTitleAndFile(CurrentFileName());
 			}
-			if (hwnd != IntPtr.Zero)
+			// 全量导出期间 Slide.Export 正占演示程序主线程，跳过页码/页数这类重 COM 读取，
+			// 只保留窗口判活（本方法前半的标题+进程名查找，纯窗口 API）。
+			// 导出结束会自动恢复刷新；页码停更几秒可接受，但交互不会被 COM 等待拖慢。
+			if (hwnd != IntPtr.Zero && !PptAnalyzer.IsExportingAll)
 			{
 				int page;
 				int total;
