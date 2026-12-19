@@ -21,11 +21,17 @@ namespace PPTServiceUltra
 	{
 		private int _times;
 
-		// COM 服务器持续不可用（RPC_E_SERVER_UNAVAILABLE 等）时，若一直只记日志重试，
-		// 通道会永远卡死在失效的 _app 上。累计到阈值即断开绑定，让调度层的自动回退
-		// 有机会切到 ROT 通道；任一次探测成功即清零。
+		// 放映中 COM 探测持续失败时，累计到阈值断开绑定，让调度层的自动回退有机会
+		// 切到其它通道；任一次探测成功即清零。
 		private const int MaxConsecutiveComFailures = 6;
 		private int _consecutiveComFailures;
+
+		// 放映前的 COM 异常会直接影响放映识别和工具栏显示：这类异常必须立即清掉
+		// 旧绑定，下一轮重新获取活动对象并重挂事件。重绑本身也设上限，避免异常
+		// 持续时无限重绑、反复刷同一条日志；到上限后保持未绑定，交给调度层降级。
+		private const int MaxPreShowComRebinds = 6;
+		private int _preShowComRebindCount;
+		private bool _preShowRebindLimitReached;
 
 		private Microsoft.Office.Interop.PowerPoint.Application _app;
 
@@ -460,6 +466,8 @@ namespace PPTServiceUltra
 		public void Stop()
 		{
 			bool wasShowing = IsShowing;
+			_consecutiveComFailures = 0;
+			ResetPreShowRebindState();
 			_checkPowerPointTimer.Stop();
 			_clearEmptyPowerPointTimer.Stop();
 			if (_showBeginRetryTimer != null)
@@ -478,6 +486,8 @@ namespace PPTServiceUltra
 		public void Initialize()
 		{
 			_stopwatch = new Stopwatch();
+			_consecutiveComFailures = 0;
+			ResetPreShowRebindState();
 			if (DebugMode.IsEnabled)
 			{
 				// 不启动任何 PowerPoint 进程轮询 / COM 调用，直接置为「正在放映」。
@@ -524,6 +534,12 @@ namespace PPTServiceUltra
 
 		private void CheckPowerPointProcess()
 		{
+			// 放映前重绑次数已用尽：保持未绑定状态，等待调度层降级；不再每轮
+			// 用同一个失效绑定刷日志。放映中不受此限制，自愈探测仍照常执行。
+			if (!IsShowing && _preShowRebindLimitReached)
+			{
+				return;
+			}
 			// 全量导出期间 Slide.Export 正占演示程序主线程，跳过本轮 COM 探测
 			// （InitializeControl / SelfHealStuckShowingState 等），避免和导出抢主线程。
 			// 本通道的放映开始/结束靠 COM 事件（SlideShowBegin/End），导出期间照常到达；
@@ -586,11 +602,16 @@ namespace PPTServiceUltra
 					}
 					_clearEmptyPowerPointTimer.Stop();
 				}
-				// 整轮 COM 探测成功完成，才清零连续失败计数。
+				// 整轮 COM 探测成功完成，才清零连续失败计数和放映前重绑计数。
 				_consecutiveComFailures = 0;
+				ResetPreShowRebindState();
 			}
 			catch (COMException ex) when (ex.HResult == unchecked((int)0x80048010))
 			{
+				if (HandlePreShowComFailure("object no longer exists", ex))
+				{
+					return;
+				}
 				// 0x80048010「对象不存在」是确定性通道失效（放映结束关闭文件后，
 				// 原 Application RCW 变僵尸），不是"忙"，重试再多也不会恢复。
 				// 立即断开绑定，让看门狗切 ROT 或下一轮重新 GetActiveObject。
@@ -600,9 +621,13 @@ namespace PPTServiceUltra
 			}
 			catch (COMException ex) when (SyntacticSugar.IsTransientComException(ex))
 			{
-				// PPT 正忙（RPC_E_CALL_REJECTED 等）：下轮快速重试。
-				// 但如果是「RPC 服务器不可用」这类通道级失效，连续多次后必须断开绑定，
-				// 否则 _app 一直非空、自动回退看门狗永远不触发，工具栏永久消失只能重启。
+				// 放映前的忙/失效会挡住放映识别和工具栏显示，直接清绑定重连。
+				// 放映中的同类异常仍按原逻辑退避，避免误把放映中的局部读取失败
+				// 当作整条通道失效。
+				if (HandlePreShowComFailure("busy/transient", ex))
+				{
+					return;
+				}
 				_consecutiveComFailures++;
 				Log.WriteError("PPT COM busy (transient), will retry: " + ex.Message);
 				if (_consecutiveComFailures >= MaxConsecutiveComFailures)
@@ -614,12 +639,54 @@ namespace PPTServiceUltra
 					ConfigHelper.Instance.IsInitApplicationSuccessful = false;
 				}
 			}
-			catch (Exception)
+			catch (Exception ex)
 			{
+				if (HandlePreShowComFailure("failure", ex))
+				{
+					return;
+				}
 				_app = null;
 				_consecutiveComFailures = 0;
 				ConfigHelper.Instance.IsInitApplicationSuccessful = false;
 			}
+		}
+
+		/// <summary>
+		/// 放映前的 COM 失败必须重绑：旧 Application 引用或事件订阅一旦失效，
+		/// 再重试下去只会刷日志，放映识别和工具栏显示都不会恢复。
+		/// 返回 true 表示本次失败已按放映前策略处理，调用方不再走放映中的计数逻辑。
+		/// </summary>
+		private bool HandlePreShowComFailure(string reason, Exception ex)
+		{
+			if (IsShowing || DebugMode.IsEnabled)
+			{
+				return false;
+			}
+			if (_preShowRebindLimitReached)
+			{
+				return true;
+			}
+			_preShowComRebindCount++;
+			string detail = ex == null ? string.Empty : ex.Message;
+			Log.WriteError("PPT COM pre-show " + reason + " (" + _preShowComRebindCount +
+				"/" + MaxPreShowComRebinds + "), rebinding: " + detail);
+			if (_preShowComRebindCount >= MaxPreShowComRebinds)
+			{
+				_preShowRebindLimitReached = true;
+				TryCleanComObject();
+				Log.WriteError("PPT COM pre-show rebind limit reached, keeping binding dropped for fallback.");
+				return true;
+			}
+			// 下一轮 CheckPowerPointProcess 看到 _app == null 后会重新获取活动对象。
+			// 这里只退订旧事件并清字段，不释放 RCW（释放会留下已分离的缓存实例）。
+			TryCleanComObject();
+			return true;
+		}
+
+		private void ResetPreShowRebindState()
+		{
+			_preShowComRebindCount = 0;
+			_preShowRebindLimitReached = false;
 		}
 
 		private void ClearEmptyPowerPointProcess()
@@ -1049,9 +1116,12 @@ namespace PPTServiceUltra
 				IsShowing = true;
 				// 记录进入放映的时刻，供「IsShowing 卡住」自愈的宽限期判定使用。
 				_showingSince = DateTime.Now;
-					// 放映终于初始化成功：清零瞬时错误重试计数、停掉重试定时器。
-					ResetShowBeginRetry();
-					OnShowBegin();
+				// 放映终于初始化成功：清零瞬时错误重试计数、停掉重试定时器。
+				ResetShowBeginRetry();
+				// 能进入放映说明当前绑定可用，放映前重绑计数一并归零。
+				_consecutiveComFailures = 0;
+				ResetPreShowRebindState();
+				OnShowBegin();
 					// 默认走原生翻页：不逐页写 AdvanceOnClick（该批量 COM 写入会撞上
 					// PowerPoint 结束/开始放映的忙窗口，触发 0x80010001 拒绝）。
 					// 只有代码级开关打开（用自定义手势）时才禁用原生单击换页。
