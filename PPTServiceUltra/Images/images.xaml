@@ -2024,14 +2024,34 @@
       </DrawingGroup>
     </DrawingImage.Drawing>
   </DrawingImage>
-  <!-- 撤销：逆时针回转箭头，箭头指向左侧（对齐工具栏其它图标的 26x26 画布 + 3,3 偏移）。 -->
+  <!-- 撤销：上横线(左端箭头) + 右侧半圆 + 下横线，描边风格，32x32 画布。 -->
   <DrawingImage x:Key="ImageSource.UndoNormal">
     <DrawingImage.Drawing>
-      <DrawingGroup Transform="1,0,0,1,3,3">
+      <DrawingGroup>
         <DrawingGroup.Children>
-          <GeometryDrawing Brush="{DynamicResource Theme.IconBrush}">
+          <!-- 不可见边界框：定义 32x32 画布（与原图标一致） -->
+          <GeometryDrawing>
+            <GeometryDrawing.Brush>
+              <SolidColorBrush Color="#FFD8D8D8" Opacity="0" />
+            </GeometryDrawing.Brush>
+            <GeometryDrawing.Pen>
+              <Pen Thickness="1" StartLineCap="Flat" EndLineCap="Flat" LineJoin="Miter">
+                <Pen.Brush>
+                  <SolidColorBrush Color="#FF979797" Opacity="0" />
+                </Pen.Brush>
+              </Pen>
+            </GeometryDrawing.Pen>
             <GeometryDrawing.Geometry>
-              <StreamGeometry>F1 M5,11 L5,5 L1.5,8.5 L5,12 Z M6,9 C6,5.7 8.7,3 12,3 C15.3,3 18,5.7 18,9 C18,12.3 15.3,15 12,15 C9.5,15 7.3,13.6 6.3,11.6 L8,10.8 C8.8,12.4 10.2,13.3 12,13.3 C14.3,13.3 16.3,11.3 16.3,9 C16.3,6.7 14.3,4.7 12,4.7 C9.7,4.7 7.7,6.7 7.7,9 L11,9 L11,10.7 L5,10.7 L5,11 Z</StreamGeometry>
+              <PathGeometry FillRule="EvenOdd" Figures="M31,31L32,31 32,32 31,32 31,31z M0,0L1,0 1,1 0,1 0,0z" />
+            </GeometryDrawing.Geometry>
+          </GeometryDrawing>
+          <!-- 撤销箭头 -->
+          <GeometryDrawing Brush="{x:Null}">
+            <GeometryDrawing.Pen>
+              <Pen Brush="{DynamicResource Theme.IconBrush}" Thickness="2" StartLineCap="Flat" EndLineCap="Flat" LineJoin="Miter" />
+            </GeometryDrawing.Pen>
+            <GeometryDrawing.Geometry>
+              <PathGeometry FillRule="EvenOdd" Figures="M4,12 L22,12 A5,5 0 0 1 22,22 L8,22  M8,8 L4,12 L8,16" />
             </GeometryDrawing.Geometry>
           </GeometryDrawing>
         </DrawingGroup.Children>
@@ -2040,49 +2060,95 @@
   </DrawingImage>
   <DrawingImage x:Key="ImageSource.UndoPressed">
     <DrawingImage.Drawing>
-      <DrawingGroup Transform="1,0,0,1,3,3">
+      <DrawingGroup>
         <DrawingGroup.Children>
-          <GeometryDrawing Brush="{DynamicResource Theme.IconBrush}">
+          <GeometryDrawing>
+            <GeometryDrawing.Brush>
+              <SolidColorBrush Color="#FFD8D8D8" Opacity="0" />
+            </GeometryDrawing.Brush>
+            <GeometryDrawing.Pen>
+              <Pen Thickness="1" StartLineCap="Flat" EndLineCap="Flat" LineJoin="Miter">
+                <Pen.Brush>
+                  <SolidColorBrush Color="#FF979797" Opacity="0" />
+                </Pen.Brush>
+              </Pen>
+            </GeometryDrawing.Pen>
             <GeometryDrawing.Geometry>
-              <StreamGeometry>F1 M5,11 L5,5 L1.5,8.5 L5,12 Z M6,9 C6,5.7 8.7,3 12,3 C15.3,3 18,5.7 18,9 C18,12.3 15.3,15 12,15 C9.5,15 7.3,13.6 6.3,11.6 L8,10.8 C8.8,12.4 10.2,13.3 12,13.3 C14.3,13.3 16.3,11.3 16.3,9 C16.3,6.7 14.3,4.7 12,4.7 C9.7,4.7 7.7,6.7 7.7,9 L11,9 L11,10.7 L5,10.7 L5,11 Z</StreamGeometry>
+              <PathGeometry FillRule="EvenOdd" Figures="M31,31L32,31 32,32 31,32 31,31z M0,0L1,0 1,1 0,1 0,0z" />
+            </GeometryDrawing.Geometry>
+          </GeometryDrawing>
+          <GeometryDrawing Brush="{x:Null}">
+            <GeometryDrawing.Pen>
+              <Pen Brush="{DynamicResource Theme.IconBrush}" Thickness="2" StartLineCap="Flat" EndLineCap="Flat" LineJoin="Miter" />
+            </GeometryDrawing.Pen>
+            <GeometryDrawing.Geometry>
+              <PathGeometry FillRule="EvenOdd" Figures="M4,12 L22,12 A5,5 0 0 1 22,22 L8,22  M8,8 L4,12 L8,16" />
             </GeometryDrawing.Geometry>
           </GeometryDrawing>
         </DrawingGroup.Children>
       </DrawingGroup>
     </DrawingImage.Drawing>
   </DrawingImage>
-  <!-- 还原：撤销的水平镜像，箭头指向右侧。 -->
+  <!-- 还原：上横线(右端箭头) + 左侧半圆 + 下横线，描边风格。 -->
   <DrawingImage x:Key="ImageSource.RedoNormal">
     <DrawingImage.Drawing>
       <DrawingGroup>
-        <DrawingGroup Transform="-1,0,0,1,21,0">
-          <DrawingGroup Transform="1,0,0,1,3,3">
-            <DrawingGroup.Children>
-              <GeometryDrawing Brush="{DynamicResource Theme.IconBrush}">
-                <GeometryDrawing.Geometry>
-                  <StreamGeometry>F1 M5,11 L5,5 L1.5,8.5 L5,12 Z M6,9 C6,5.7 8.7,3 12,3 C15.3,3 18,5.7 18,9 C18,12.3 15.3,15 12,15 C9.5,15 7.3,13.6 6.3,11.6 L8,10.8 C8.8,12.4 10.2,13.3 12,13.3 C14.3,13.3 16.3,11.3 16.3,9 C16.3,6.7 14.3,4.7 12,4.7 C9.7,4.7 7.7,6.7 7.7,9 L11,9 L11,10.7 L5,10.7 L5,11 Z</StreamGeometry>
-                </GeometryDrawing.Geometry>
-              </GeometryDrawing>
-            </DrawingGroup.Children>
-          </DrawingGroup>
-        </DrawingGroup>
+        <DrawingGroup.Children>
+          <GeometryDrawing>
+            <GeometryDrawing.Brush>
+              <SolidColorBrush Color="#FFD8D8D8" Opacity="0" />
+            </GeometryDrawing.Brush>
+            <GeometryDrawing.Pen>
+              <Pen Thickness="1" StartLineCap="Flat" EndLineCap="Flat" LineJoin="Miter">
+                <Pen.Brush>
+                  <SolidColorBrush Color="#FF979797" Opacity="0" />
+                </Pen.Brush>
+              </Pen>
+            </GeometryDrawing.Pen>
+            <GeometryDrawing.Geometry>
+              <PathGeometry FillRule="EvenOdd" Figures="M31,31L32,31 32,32 31,32 31,31z M0,0L1,0 1,1 0,1 0,0z" />
+            </GeometryDrawing.Geometry>
+          </GeometryDrawing>
+          <GeometryDrawing Brush="{x:Null}">
+            <GeometryDrawing.Pen>
+              <Pen Brush="{DynamicResource Theme.IconBrush}" Thickness="2" StartLineCap="Flat" EndLineCap="Flat" LineJoin="Miter" />
+            </GeometryDrawing.Pen>
+            <GeometryDrawing.Geometry>
+              <PathGeometry FillRule="EvenOdd" Figures="M28,12 L10,12 A5,5 0 0 0 10,22 L24,22  M24,8 L28,12 L24,16" />
+            </GeometryDrawing.Geometry>
+          </GeometryDrawing>
+        </DrawingGroup.Children>
       </DrawingGroup>
     </DrawingImage.Drawing>
   </DrawingImage>
   <DrawingImage x:Key="ImageSource.RedoPressed">
     <DrawingImage.Drawing>
       <DrawingGroup>
-        <DrawingGroup Transform="-1,0,0,1,21,0">
-          <DrawingGroup Transform="1,0,0,1,3,3">
-            <DrawingGroup.Children>
-              <GeometryDrawing Brush="{DynamicResource Theme.IconBrush}">
-                <GeometryDrawing.Geometry>
-                  <StreamGeometry>F1 M5,11 L5,5 L1.5,8.5 L5,12 Z M6,9 C6,5.7 8.7,3 12,3 C15.3,3 18,5.7 18,9 C18,12.3 15.3,15 12,15 C9.5,15 7.3,13.6 6.3,11.6 L8,10.8 C8.8,12.4 10.2,13.3 12,13.3 C14.3,13.3 16.3,11.3 16.3,9 C16.3,6.7 14.3,4.7 12,4.7 C9.7,4.7 7.7,6.7 7.7,9 L11,9 L11,10.7 L5,10.7 L5,11 Z</StreamGeometry>
-                </GeometryDrawing.Geometry>
-              </GeometryDrawing>
-            </DrawingGroup.Children>
-          </DrawingGroup>
-        </DrawingGroup>
+        <DrawingGroup.Children>
+          <GeometryDrawing>
+            <GeometryDrawing.Brush>
+              <SolidColorBrush Color="#FFD8D8D8" Opacity="0" />
+            </GeometryDrawing.Brush>
+            <GeometryDrawing.Pen>
+              <Pen Thickness="1" StartLineCap="Flat" EndLineCap="Flat" LineJoin="Miter">
+                <Pen.Brush>
+                  <SolidColorBrush Color="#FF979797" Opacity="0" />
+                </Pen.Brush>
+              </Pen>
+            </GeometryDrawing.Pen>
+            <GeometryDrawing.Geometry>
+              <PathGeometry FillRule="EvenOdd" Figures="M31,31L32,31 32,32 31,32 31,31z M0,0L1,0 1,1 0,1 0,0z" />
+            </GeometryDrawing.Geometry>
+          </GeometryDrawing>
+          <GeometryDrawing Brush="{x:Null}">
+            <GeometryDrawing.Pen>
+              <Pen Brush="{DynamicResource Theme.IconBrush}" Thickness="2" StartLineCap="Flat" EndLineCap="Flat" LineJoin="Miter" />
+            </GeometryDrawing.Pen>
+            <GeometryDrawing.Geometry>
+              <PathGeometry FillRule="EvenOdd" Figures="M28,12 L10,12 A5,5 0 0 0 10,22 L24,22  M24,8 L28,12 L24,16" />
+            </GeometryDrawing.Geometry>
+          </GeometryDrawing>
+        </DrawingGroup.Children>
       </DrawingGroup>
     </DrawingImage.Drawing>
   </DrawingImage>

@@ -317,9 +317,26 @@ namespace PPTServiceUltra
 
 		public static void Close()
 		{
+			MainWindow main = Toolbar;
+			// 关批注窗口前必须先解除工具栏对它的 WPF Owner 依赖。
+			// SetForegroundChain 把工具栏 Owner 设成批注窗口（放映←批注←工具栏链），
+			// WPF 关闭 Owner 会连带关闭 owned window —— 若直接关批注窗口，工具栏会
+			// 被一起带走或进入异常态，表现为此后放映工具栏永久不显示、只能重启程序。
+			if (UseIndependentBoardWindow && _annotationWindow != null && main != null)
+			{
+				if (ReferenceEquals(main.Owner, _annotationWindow))
+				{
+					main.Owner = null;
+				}
+				// 放映仍在继续（只是从自实现批注切到 Office 批注）：工具栏重新附着
+				// 到放映窗口，避免失去 owner 约束后被编辑窗口顶上来。
+				if (PptOperator.Instance != null && PptOperator.Instance.IsShowing)
+				{
+					WindowStateHelper.MakeAppAbovePpt(main);
+				}
+			}
 			if (_board != null)
 			{
-				MainWindow main = Toolbar;
 				if (main != null)
 				{
 					main.RemoveAnnotationLayer();
