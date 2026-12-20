@@ -1444,6 +1444,12 @@ namespace PPTServiceUltra
 					}
 					else
 					{
+						// COM 模式：右键菜单反复弹出/关闭会打乱工具栏 z 序。
+						// MakeAppAbovePpt 有幂等分支（_attachedOwner 缓存命中就只
+						// SetWindowPos 抢 z 序、不重设 owner），前几次能抢回来，
+						// 但 owner 链没真正重建，多次右键后累积失效 → 工具栏消失。
+						// 先清 owner 缓存再强制重挂，确保每次右键都真正恢复。
+						WindowStateHelper.DetachFromPpt(this);
 						WindowStateHelper.MakeAppAbovePpt(this);
 					}
 				});
