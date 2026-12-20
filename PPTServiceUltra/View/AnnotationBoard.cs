@@ -149,15 +149,31 @@ namespace PPTServiceUltra
 			InkBoard.CurrentSlide.RemoveAll<PPTServiceUltra.Paint.Inks.Ink>();
 		}
 
+		/// <summary>当前页自己的撤销栈（按页独立，撤销不会误删别的页的笔迹）。</summary>
+		private PPTServiceUltra.Ink.Core.Documents.IUndoRedoProvider CurrentPageUndoRedo
+		{
+			get
+			{
+				Slide current = InkBoard.CurrentSlide;
+				return current == null
+					? InkBoard.UndoRedoProvider
+					: Board.GetUndoRedoProvider(current) ?? InkBoard.UndoRedoProvider;
+			}
+		}
+
 		public void Undo()
 		{
-			InkBoard.UndoRedoProvider.Undo();
+			CurrentPageUndoRedo.Undo();
 		}
 
 		public void Redo()
 		{
-			InkBoard.UndoRedoProvider.Redo();
+			CurrentPageUndoRedo.Redo();
 		}
+
+		public bool CanUndo => CurrentPageUndoRedo.CanUndo;
+
+		public bool CanRedo => CurrentPageUndoRedo.CanRedo;
 
 		public void SetInkColor(Color color)
 		{

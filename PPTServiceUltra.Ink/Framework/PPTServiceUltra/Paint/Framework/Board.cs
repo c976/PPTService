@@ -687,6 +687,11 @@ namespace PPTServiceUltra.Paint.Framework
 			ModeController.SetController(this, _modeController);
 			BoardFocusManager.Manage(this);
 			RegisterSlidesInserted();
+			// 初始 slides 在注册 SlidesInserted 之前已加入，不会触发事件，这里补挂独立撤销栈。
+			foreach (Slide slide in _slideList)
+			{
+				EnsureSlideUndoRedoProvider(slide);
+			}
 			StylusPlugIns.Add(new DynamicRenderer());
 			Mode = _modeController.CurrentMode;
 			GoTo(0);
@@ -733,13 +738,31 @@ namespace PPTServiceUltra.Paint.Framework
 			return list;
 		}
 
+		/// <summary>每页撤销/重做的最大步数。按页独立保存，避免无限历史占用内存。</summary>
+		public const uint PerSlideUndoLimit = 30;
+
 		private void InitUndoRedo()
 		{
-			UndoRedoProvider = new BoardUndoRedoProvider(this);
+			UndoRedoProvider = new BoardUndoRedoProvider(this, PerSlideUndoLimit);
 			UndoRedoProvider.UndoRedoEnableChanged += (object sender, EventArgs args) =>
 			{
 				RaiseEvent(new RoutedEventArgs(UndoRedoEnableChangedEvent, this));
 			};
+		}
+
+		/// <summary>
+		/// 给单个页面挂上它自己的撤销/重做栈。UndoRedoProviderProperty 是 Inherits 附加属性，
+		/// 页面默认继承 Board 的 provider；显式 SetValue 后，Board.GetUndoRedoProvider(slide)
+		/// 会返回该页独立实例，于是所有写入点（WritingMode/橡皮/变换）自动落到本页历史，
+		/// 撤销时也不会跨页误删别的页的笔迹。
+		/// </summary>
+		private void EnsureSlideUndoRedoProvider(Slide slide)
+		{
+			if (slide == null)
+			{
+				return;
+			}
+			Board.SetUndoRedoProvider(slide, new BoardUndoRedoProvider(this, PerSlideUndoLimit));
 		}
 
 		private void InitSetting()
@@ -758,6 +781,7 @@ namespace PPTServiceUltra.Paint.Framework
 				foreach (Slide slide in e.Slides)
 				{
 					ElementInitializeProvider.OnInsertSlide(this, slide);
+					EnsureSlideUndoRedoProvider(slide);
 				}
 			};
 		}

@@ -2024,4 +2024,66 @@
       </DrawingGroup>
     </DrawingImage.Drawing>
   </DrawingImage>
+  <!-- 撤销：逆时针回转箭头，箭头指向左侧（对齐工具栏其它图标的 26x26 画布 + 3,3 偏移）。 -->
+  <DrawingImage x:Key="ImageSource.UndoNormal">
+    <DrawingImage.Drawing>
+      <DrawingGroup Transform="1,0,0,1,3,3">
+        <DrawingGroup.Children>
+          <GeometryDrawing Brush="{DynamicResource Theme.IconBrush}">
+            <GeometryDrawing.Geometry>
+              <StreamGeometry>F1 M5,11 L5,5 L1.5,8.5 L5,12 Z M6,9 C6,5.7 8.7,3 12,3 C15.3,3 18,5.7 18,9 C18,12.3 15.3,15 12,15 C9.5,15 7.3,13.6 6.3,11.6 L8,10.8 C8.8,12.4 10.2,13.3 12,13.3 C14.3,13.3 16.3,11.3 16.3,9 C16.3,6.7 14.3,4.7 12,4.7 C9.7,4.7 7.7,6.7 7.7,9 L11,9 L11,10.7 L5,10.7 L5,11 Z</StreamGeometry>
+            </GeometryDrawing.Geometry>
+          </GeometryDrawing>
+        </DrawingGroup.Children>
+      </DrawingGroup>
+    </DrawingImage.Drawing>
+  </DrawingImage>
+  <DrawingImage x:Key="ImageSource.UndoPressed">
+    <DrawingImage.Drawing>
+      <DrawingGroup Transform="1,0,0,1,3,3">
+        <DrawingGroup.Children>
+          <GeometryDrawing Brush="{DynamicResource Theme.IconBrush}">
+            <GeometryDrawing.Geometry>
+              <StreamGeometry>F1 M5,11 L5,5 L1.5,8.5 L5,12 Z M6,9 C6,5.7 8.7,3 12,3 C15.3,3 18,5.7 18,9 C18,12.3 15.3,15 12,15 C9.5,15 7.3,13.6 6.3,11.6 L8,10.8 C8.8,12.4 10.2,13.3 12,13.3 C14.3,13.3 16.3,11.3 16.3,9 C16.3,6.7 14.3,4.7 12,4.7 C9.7,4.7 7.7,6.7 7.7,9 L11,9 L11,10.7 L5,10.7 L5,11 Z</StreamGeometry>
+            </GeometryDrawing.Geometry>
+          </GeometryDrawing>
+        </DrawingGroup.Children>
+      </DrawingGroup>
+    </DrawingImage.Drawing>
+  </DrawingImage>
+  <!-- 还原：撤销的水平镜像，箭头指向右侧。 -->
+  <DrawingImage x:Key="ImageSource.RedoNormal">
+    <DrawingImage.Drawing>
+      <DrawingGroup>
+        <DrawingGroup Transform="-1,0,0,1,21,0">
+          <DrawingGroup Transform="1,0,0,1,3,3">
+            <DrawingGroup.Children>
+              <GeometryDrawing Brush="{DynamicResource Theme.IconBrush}">
+                <GeometryDrawing.Geometry>
+                  <StreamGeometry>F1 M5,11 L5,5 L1.5,8.5 L5,12 Z M6,9 C6,5.7 8.7,3 12,3 C15.3,3 18,5.7 18,9 C18,12.3 15.3,15 12,15 C9.5,15 7.3,13.6 6.3,11.6 L8,10.8 C8.8,12.4 10.2,13.3 12,13.3 C14.3,13.3 16.3,11.3 16.3,9 C16.3,6.7 14.3,4.7 12,4.7 C9.7,4.7 7.7,6.7 7.7,9 L11,9 L11,10.7 L5,10.7 L5,11 Z</StreamGeometry>
+                </GeometryDrawing.Geometry>
+              </GeometryDrawing>
+            </DrawingGroup.Children>
+          </DrawingGroup>
+        </DrawingGroup>
+      </DrawingGroup>
+    </DrawingImage.Drawing>
+  </DrawingImage>
+  <DrawingImage x:Key="ImageSource.RedoPressed">
+    <DrawingImage.Drawing>
+      <DrawingGroup>
+        <DrawingGroup Transform="-1,0,0,1,21,0">
+          <DrawingGroup Transform="1,0,0,1,3,3">
+            <DrawingGroup.Children>
+              <GeometryDrawing Brush="{DynamicResource Theme.IconBrush}">
+                <GeometryDrawing.Geometry>
+                  <StreamGeometry>F1 M5,11 L5,5 L1.5,8.5 L5,12 Z M6,9 C6,5.7 8.7,3 12,3 C15.3,3 18,5.7 18,9 C18,12.3 15.3,15 12,15 C9.5,15 7.3,13.6 6.3,11.6 L8,10.8 C8.8,12.4 10.2,13.3 12,13.3 C14.3,13.3 16.3,11.3 16.3,9 C16.3,6.7 14.3,4.7 12,4.7 C9.7,4.7 7.7,6.7 7.7,9 L11,9 L11,10.7 L5,10.7 L5,11 Z</StreamGeometry>
+                </GeometryDrawing.Geometry>
+              </GeometryDrawing>
+            </DrawingGroup.Children>
+          </DrawingGroup>
+        </DrawingGroup>
+      </DrawingGroup>
+    </DrawingImage.Drawing>
+  </DrawingImage>
 </ResourceDictionary>

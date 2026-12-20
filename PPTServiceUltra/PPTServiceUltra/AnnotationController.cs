@@ -558,6 +558,24 @@ namespace PPTServiceUltra
 			}
 		}
 
+		/// <summary>撤销主批注层当前页的上一笔（仅当前页，独立撤销栈）。</summary>
+		public static void UndoCurrentPage()
+		{
+			if (_board != null)
+			{
+				_board.Undo();
+			}
+		}
+
+		/// <summary>还原主批注层当前页刚撤销的一笔（仅当前页）。</summary>
+		public static void RedoCurrentPage()
+		{
+			if (_board != null)
+			{
+				_board.Redo();
+			}
+		}
+
 		/// <summary>
 		/// 重新放映 / 切换到新 PPT 时清掉上一场的全部笔迹。
 		/// Board 按页累计 Slide，若不清除，结束放映再放映、或换一份 PPT 时旧笔迹仍会残留。

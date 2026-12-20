@@ -117,6 +117,18 @@ namespace PPTServiceUltra
 			_board.CleanInk();
 		}
 
+		/// <summary>撤销板中板当前页的上一笔（仅当前页，独立撤销栈）。</summary>
+		public void UndoCurrentPage()
+		{
+			_board.Undo();
+		}
+
+		/// <summary>还原板中板当前页刚撤销的一笔（仅当前页）。</summary>
+		public void RedoCurrentPage()
+		{
+			_board.Redo();
+		}
+
 		/// <summary>设置板中板笔迹粗细。</summary>
 		public void SetPenThickness(double thickness)
 		{

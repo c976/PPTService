@@ -354,6 +354,8 @@ namespace PPTServiceUltra
                 case "Select": return "选择";
                 case "Pen": return "画笔";
                 case "Rubber": return "橡皮";
+                case "Undo": return "撤销";
+                case "Redo": return "还原";
                 case "Magnifier": return "放大镜";
                 case "InnerBoard": return "板中板";
                 default: return id;

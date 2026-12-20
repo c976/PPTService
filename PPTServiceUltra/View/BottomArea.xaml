@@ -190,8 +190,10 @@
         <ColumnDefinition x:Name="ToolCol2" Width="50" />
         <ColumnDefinition x:Name="ToolCol3" Width="50" />
         <ColumnDefinition x:Name="ToolCol4" Width="50" />
+        <ColumnDefinition x:Name="ToolCol5" Width="50" />
+        <ColumnDefinition x:Name="ToolCol6" Width="50" />
       </Grid.ColumnDefinitions>
-      <Border Name="BackgroundBorder" Grid.ColumnSpan="6" CornerRadius="6" Background="{DynamicResource Theme.PanelBackground}" BorderThickness="1" BorderBrush="{DynamicResource Theme.BorderBrush}" />
+      <Border Name="BackgroundBorder" Grid.ColumnSpan="7" CornerRadius="6" Background="{DynamicResource Theme.PanelBackground}" BorderThickness="1" BorderBrush="{DynamicResource Theme.BorderBrush}" />
       <CheckBox Name="SelectCheckBox" Grid.Column="0" IsChecked="True" Style="{StaticResource CheckBoxStyle}" pptService:ControlHelper.NormalImage="{StaticResource ImageSource.SelectNormal}" pptService:ControlHelper.CheckedImage="{StaticResource ImageSource.SelectSelected}" Click="Select_OnClick" />
       <Button Name="PenButton" Grid.Column="1" Style="{StaticResource NormalButtonStyle}" Click="Pen_OnClick" PreviewMouseDown="PenButton_PreviewMouseDown">
         <ContentControl.Content>
@@ -257,8 +259,10 @@
         </ContentControl.Content>
       </Button>
       <CheckBox Name="RubberCheckBox" Grid.Column="2" IsChecked="False" Style="{StaticResource CheckBoxStyle}" pptService:ControlHelper.NormalImage="{StaticResource ImageSource.RubberNormal}" pptService:ControlHelper.CheckedImage="{StaticResource ImageSource.RubberSelected}" Click="Rubber_OnClick" />
-      <pptService:ImageButton x:Name="MagnifierButton" Click="Magnifier_Click" Grid.Column="3" NormalSource="{StaticResource ImageSource.MagnifierNormal}" PressedSource="{StaticResource ImageSource.MagnifierSelected}" />
-      <CheckBox Name="InnerBoardCheckBox" Grid.Column="4" IsChecked="False" Style="{StaticResource CheckBoxStyle}" pptService:ControlHelper.NormalImage="{StaticResource ImageSource.PlateNormal}" pptService:ControlHelper.CheckedImage="{StaticResource ImageSource.PlateSelected}" Click="InnerBoard_Click" />
+      <pptService:ImageButton x:Name="UndoButton" Click="Undo_OnClick" Grid.Column="3" ToolTip="撤销上一笔" NormalSource="{StaticResource ImageSource.UndoNormal}" PressedSource="{StaticResource ImageSource.UndoPressed}" />
+      <pptService:ImageButton x:Name="RedoButton" Click="Redo_OnClick" Grid.Column="4" ToolTip="还原下一笔" NormalSource="{StaticResource ImageSource.RedoNormal}" PressedSource="{StaticResource ImageSource.RedoPressed}" />
+      <pptService:ImageButton x:Name="MagnifierButton" Click="Magnifier_Click" Grid.Column="5" NormalSource="{StaticResource ImageSource.MagnifierNormal}" PressedSource="{StaticResource ImageSource.MagnifierSelected}" />
+      <CheckBox Name="InnerBoardCheckBox" Grid.Column="6" IsChecked="False" Style="{StaticResource CheckBoxStyle}" pptService:ControlHelper.NormalImage="{StaticResource ImageSource.PlateNormal}" pptService:ControlHelper.CheckedImage="{StaticResource ImageSource.PlateSelected}" Click="InnerBoard_Click" />
       <!-- 笔设置面板（1:1 移植自桌面批注 DesktopPenPopupBorder）：
            左侧 3 档粗细（笔形图标），右侧 3x3 颜色块。 -->
       <!-- VerticalOffset=-5：弹窗与底部工具栏留 5px 间距，不紧贴（Placement=Top 时负值上移）。 -->

@@ -435,6 +435,47 @@ namespace PPTServiceUltra
 			FridayReporter.ReportEventImmediately(EventID.BottomRegionRubber);
 		}
 
+		/// <summary>
+		/// 撤销上一笔。仅自实现批注支持：未开启时提示用户；板中板打开时作用于板中板当前页，
+		/// 否则作用于主批注层当前页（两者各有独立撤销栈，不会跨页误删）。
+		/// </summary>
+		private void Undo_OnClick(object sender, RoutedEventArgs e)
+		{
+			CloseToolPopups();
+			if (!UserConfigManager.Load().UseSelfAnnotation)
+			{
+				new MessageWindow("撤销功能需要在自实现批注模式下使用").ShowDialog();
+				return;
+			}
+			if (IsInnerBoardWindowShowing)
+			{
+				ViewHelper.InnerBoardWindow.UndoCurrentPage();
+			}
+			else
+			{
+				AnnotationController.UndoCurrentPage();
+			}
+		}
+
+		/// <summary>还原刚撤销的一笔。路由与 Undo 一致。</summary>
+		private void Redo_OnClick(object sender, RoutedEventArgs e)
+		{
+			CloseToolPopups();
+			if (!UserConfigManager.Load().UseSelfAnnotation)
+			{
+				new MessageWindow("还原功能需要在自实现批注模式下使用").ShowDialog();
+				return;
+			}
+			if (IsInnerBoardWindowShowing)
+			{
+				ViewHelper.InnerBoardWindow.RedoCurrentPage();
+			}
+			else
+			{
+				AnnotationController.RedoCurrentPage();
+			}
+		}
+
 		private void Magnifier_Click(object sender, RoutedEventArgs e)
 		{
 			CloseToolPopups();
@@ -1101,6 +1142,8 @@ namespace PPTServiceUltra
 				{ "Select", SelectCheckBox },
 				{ "Pen", PenButton },
 				{ "Rubber", RubberCheckBox },
+				{ "Undo", UndoButton },
+				{ "Redo", RedoButton },
 				{ "Magnifier", MagnifierButton },
 				{ "InnerBoard", InnerBoardCheckBox }
 			};

@@ -249,6 +249,46 @@ namespace PPTServiceUltra
                     obj["ShowSettingsButton"] = true;
                     changed = true;
                 }
+                // 老配置的按钮列表没有撤销/还原：按默认顺序插到「橡皮」之后，
+                // 已有的排序与显隐保持不变（用户自己排过序也不会被重置）。
+                JArray buttons = obj["ToolbarButtons"] as JArray;
+                if (buttons != null)
+                {
+                    bool hasUndo = false;
+                    bool hasRedo = false;
+                    foreach (JToken t in buttons)
+                    {
+                        string id = (string)t["Id"];
+                        if (string.Equals(id, "Undo", StringComparison.OrdinalIgnoreCase)) hasUndo = true;
+                        if (string.Equals(id, "Redo", StringComparison.OrdinalIgnoreCase)) hasRedo = true;
+                    }
+                    if (!hasUndo || !hasRedo)
+                    {
+                        int insertAt = -1;
+                        for (int i = 0; i < buttons.Count; i++)
+                        {
+                            if (string.Equals((string)buttons[i]["Id"], "Rubber", StringComparison.OrdinalIgnoreCase))
+                            {
+                                insertAt = i + 1;
+                                break;
+                            }
+                        }
+                        if (insertAt < 0)
+                        {
+                            insertAt = buttons.Count;
+                        }
+                        if (!hasUndo)
+                        {
+                            buttons.Insert(insertAt++, JObject.FromObject(new ToolbarButtonSetting { Id = "Undo", Visible = true }));
+                            changed = true;
+                        }
+                        if (!hasRedo)
+                        {
+                            buttons.Insert(insertAt, JObject.FromObject(new ToolbarButtonSetting { Id = "Redo", Visible = true }));
+                            changed = true;
+                        }
+                    }
+                }
                 if (changed)
                 {
                     cleanedJson = obj.ToString(Formatting.Indented);
@@ -270,6 +310,8 @@ namespace PPTServiceUltra
                     new ToolbarButtonSetting { Id = "Select", Visible = true },
                     new ToolbarButtonSetting { Id = "Pen", Visible = true },
                     new ToolbarButtonSetting { Id = "Rubber", Visible = true },
+                    new ToolbarButtonSetting { Id = "Undo", Visible = true },
+                    new ToolbarButtonSetting { Id = "Redo", Visible = true },
                     new ToolbarButtonSetting { Id = "Magnifier", Visible = true },
                     new ToolbarButtonSetting { Id = "InnerBoard", Visible = true }
                 },
