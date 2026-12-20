@@ -236,10 +236,19 @@ namespace PPTServiceUltra
 				menuOpen = WindowsApi.IsPopupMenuOpen();
 			}
 			catch { }
-			bool inGuard =
-				_lastContextMenuTick > 0 &&
+			return menuOpen || IsInContextMenuGuard();
+		}
+
+		/// <summary>
+		/// 仅用右键时间戳判断（不检测菜单窗口）。给 ShowBegin 守卫用：
+		/// WPF 的 Popup（颜色盘、设置窗口下拉框）原生窗口类也是 #32768，
+		/// 若 ShowBegin 也用菜单检测，会把真放映误判成假事件而跳过 → 工具栏不显示。
+		/// 假 ShowBegin 紧跟假 ShowEnd 同一秒到达，时间戳判据足够，无需菜单检测。
+		/// </summary>
+		public static bool IsInContextMenuGuard()
+		{
+			return _lastContextMenuTick > 0 &&
 				(DateTime.Now.Ticks - _lastContextMenuTick) < TimeSpan.TicksPerMillisecond * ContextMenuGuardMilliseconds;
-			return menuOpen || inGuard;
 		}
 
 		public static void Hide()

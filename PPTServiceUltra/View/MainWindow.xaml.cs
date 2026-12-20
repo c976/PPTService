@@ -336,8 +336,9 @@ namespace PPTServiceUltra
 			// 会在误投递 ShowEnd 后又补发一次 ShowBegin（日志已证实同一秒内
 			// ShowEnd→ShowBegin→Hide）。这个假 ShowBegin 里的 Show()/SetForegroundWindow/
 			// ApplyForegroundChain 会抢焦点，把正打开的右键菜单弄消失。
-			// 放映根本没结束也不需要重新初始化，直接跳过。真放映开始时不会有右键时间戳。
-			if (AnnotationController.IsContextMenuShowEnd())
+			// 只用右键时间戳判断，不用菜单窗口检测：WPF 的 Popup（颜色盘、设置窗口
+			// 下拉框）原生类也是 #32768，若用它判断会把真放映误跳过 → 工具栏不显示。
+			if (AnnotationController.IsInContextMenuGuard())
 			{
 				return;
 			}
