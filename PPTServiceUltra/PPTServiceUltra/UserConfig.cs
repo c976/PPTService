@@ -402,6 +402,13 @@ namespace PPTServiceUltra
                     }
                     else if (!cfg.UseSelfAnnotation && ViewHelper.MainWindow != null)
                     {
+                        // 切到 COM 时批注窗口已关闭。自实现期间工具栏的 native owner
+                        // 被 SetForegroundChain 设成过批注窗口，而 MakeAppAbovePpt 有
+                        // 幂等分支（_attachedWindow/_attachedOwner 缓存相同就只调
+                        // KeepAboveOwner、不重设 owner），会把「owner 仍指向已关闭批注
+                        // 窗口」的状态保留下来 → 工具栏被连带隐藏，直到下次放映才恢复。
+                        // 先 DetachFromPpt 清掉 owner 与缓存，再强制重挂放映窗口。
+                        WindowStateHelper.DetachFromPpt(ViewHelper.MainWindow);
                         WindowStateHelper.MakeAppAbovePpt(ViewHelper.MainWindow);
                     }
                 }
