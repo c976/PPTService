@@ -51,6 +51,13 @@ namespace PPTServiceUltra
 		private int _suppressDepth;
 
 		/// <summary>
+		/// PowerPoint 右键菜单打开期间为真。菜单弹出时演示程序会把指针临时切成箭头，
+		/// 若此时 300ms tick 仍按 COM PointerType 刷新工具栏视觉，笔模式会被误刷成
+		/// 「鼠标」。菜单期间暂停指针同步，RightUp 后恢复。
+		/// </summary>
+		private bool _rightMenuOpen;
+
+		/// <summary>
 		/// 缩略图切页事件（SelectionChanged）的生命周期开关：
 		/// 只在放映初始化完成（DoAfterAnalyzePpt）后才允许绑定，结束放映（ShowEnd）立即解绑。
 		/// 这样初始化/结束放映期间程序化设置 SelectedIndex 时事件根本未订阅，
@@ -216,8 +223,8 @@ namespace PPTServiceUltra
 				MouseHelper.Instance.Down += GlobalMouseDownForOfficeAnnotation;
 				// PowerPoint 放映时右键会弹出原生菜单，菜单/焦点切换可能把附着的
 				// 工具栏压到放映窗口后面；这里用全局右键轮询做兜底恢复。
-				MouseHelper.Instance.RightDown += RecoverToolbarAfterPptContextMenu;
-				MouseHelper.Instance.RightUp += RecoverToolbarAfterPptContextMenu;
+				MouseHelper.Instance.RightDown += RightDownForPptContextMenu;
+				MouseHelper.Instance.RightUp += RightUpForPptContextMenu;
 			}
 			// 翻页按钮位置交由用户配置决定（默认沿用程序原逻辑），运行时切换也复用此方法。
 			ApplyPageTurningLayout();
@@ -742,7 +749,9 @@ namespace PPTServiceUltra
 			}
 			// PPT 忙时 COM 会被拒绝（RPC_E_CALL_REJECTED）。退避期间跳过本轮探测，
 			// 既不刷日志也不让 300ms 定时器反复阻塞 UI 线程；按钮状态由用户操作直接更新。
-			if (!SyntacticSugar.IsComBusy)
+			// 右键菜单打开期间也跳过：演示程序会把指针临时切成箭头，若此时读 PointerType
+			// 刷工具栏视觉，笔/橡皮模式会被误刷成「鼠标」（右键后笔模式丢失）。
+			if (!SyntacticSugar.IsComBusy && !_rightMenuOpen)
 			{
 				PptOperator.Instance.UpdatePointerColor();
 				if (!ViewHelper.InnerBoardWindow.IsShowing)
@@ -1396,6 +1405,18 @@ namespace PPTServiceUltra
 		/// 立刻恢复显示态并重新维持 z 序，不必重新放映；正常放映时此处理器只做
 		/// 幂等操作，不改变焦点，也不抢右键菜单。
 		/// </summary>
+		private void RightDownForPptContextMenu(object sender, MouseHelperEventArgs e)
+		{
+			_rightMenuOpen = true;
+			RecoverToolbarAfterPptContextMenu(sender, e);
+		}
+
+		private void RightUpForPptContextMenu(object sender, MouseHelperEventArgs e)
+		{
+			_rightMenuOpen = false;
+			RecoverToolbarAfterPptContextMenu(sender, e);
+		}
+
 		private void RecoverToolbarAfterPptContextMenu(object sender, MouseHelperEventArgs e)
 		{
 			if (!PptOperator.Instance.IsShowing)
@@ -1411,7 +1432,13 @@ namespace PPTServiceUltra
 						Opacity = 1.0;
 					}
 					Show();
-					if (AnnotationBoard.UseIndependentBoardWindow)
+					// COM 批注模式下没有批注窗口，ApplyForegroundChain 会因
+					// _annotationWindow==null 直接 return，右键菜单打乱的 z 序
+					// 就永远不恢复（多次右键后工具栏消失）。按当前批注方式判断：
+					// 自实现+独立窗口才重挂 owner 链；其余（含 COM）直接把
+					// 工具栏附着放映窗口。
+					if (UserConfigManager.Load().UseSelfAnnotation &&
+						AnnotationBoard.UseIndependentBoardWindow)
 					{
 						AnnotationController.ApplyForegroundChain();
 					}

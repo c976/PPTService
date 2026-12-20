@@ -338,30 +338,26 @@ namespace PPTServiceUltra
 				{
 					return;
 				}
-				// 笔 / 橡皮模式下工具栏必须持有前台焦点，否则放映窗口前台时会把
-				// 横滑识别成原生翻页。此时重挂层级若再 SetActiveWindow(放映窗口)
-				// 会把焦点从工具栏夺走，且 Topmost true→false 会重排 z 序，
-				// 恰好在「COM 批注 → 自实现批注（笔模式）」切换时把刚建好的
-				// 工具栏前台状态顶掉，表现层级错乱。该模式只重建 owner 链、
-				// 不夺焦点、不切 Topmost。
-				bool penMode = UserConfigManager.Load().UseSelfAnnotation &&
-					AnnotationController.CurrentMode != AnnotationController.Mode.Mouse;
-				if (!penMode)
-				{
-					board.Topmost = true;
-					toolbar.Topmost = true;
-				}
+				// Topmost true→false 翻转是重建 z 序的关键：它让「工具栏压住批注窗口」
+				// 立即生效。笔 / 橡皮模式下不能跳过这一步——否则 COM 切回自实现时
+				// 批注层顶在工具栏上面（上一版跳过翻转导致该 bug）。
+				board.Topmost = true;
+				toolbar.Topmost = true;
 				WindowInteropHelper boardHelper = new WindowInteropHelper(board);
 				if (boardHelper.Owner != showHwnd)
 				{
 					boardHelper.Owner = showHwnd;
 				}
+				// 笔 / 橡皮模式下工具栏必须持有前台焦点，否则横滑会被识别成翻页。
+				// 只跳过「激活放映窗口」这一步，避免夺走工具栏焦点；Topmost 翻转保留。
+				bool penMode = UserConfigManager.Load().UseSelfAnnotation &&
+					AnnotationController.CurrentMode != AnnotationController.Mode.Mouse;
 				if (!penMode)
 				{
 					WindowsApi.SetActiveWindow(showHwnd);
-					board.Topmost = false;
-					toolbar.Topmost = false;
 				}
+				board.Topmost = false;
+				toolbar.Topmost = false;
 				// 工具栏以 WPF Owner 挂到批注窗口，形成 放映←批注←工具栏 链。
 				// 只在 owner 不同时赋值，避免重复赋值抬高 z 序。
 				if (!ReferenceEquals(toolbar.Owner, board))
