@@ -230,6 +230,50 @@ namespace PPTServiceUltra
 		[DllImport("user32.dll")]
 		public static extern IntPtr GetForegroundWindow();
 
+		[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+		private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+		/// <summary>
+		/// 精准判断当前是否有 Windows 标准弹出菜单（类名 #32768）处于可见状态。
+		/// PowerPoint/WPS 放映时右键弹出的原生菜单就是这种窗口。
+		/// 用于区分「右键菜单导致的假 ShowEnd」与「真正结束放映」：
+		/// 菜单开着时不该清批注笔迹。
+		/// </summary>
+		public static bool IsPopupMenuOpen()
+		{
+			IntPtr fg = GetForegroundWindow();
+			if (fg != IntPtr.Zero)
+			{
+				StringBuilder cls = new StringBuilder(64);
+				GetClassName(fg, cls, cls.Capacity);
+				if (string.Equals(cls.ToString(), "#32768", StringComparison.Ordinal))
+				{
+					return true;
+				}
+			}
+			// 菜单窗口有时不是前台（例如子菜单/带拥有者），再枚举顶层窗口兜底。
+			bool found = false;
+			EnumWindows(delegate(IntPtr hWnd, IntPtr parameter)
+			{
+				if (!IsWindowVisible(hWnd))
+				{
+					return true;
+				}
+				StringBuilder cls = new StringBuilder(64);
+				GetClassName(hWnd, cls, cls.Capacity);
+				if (string.Equals(cls.ToString(), "#32768", StringComparison.Ordinal))
+				{
+					found = true;
+					return false;
+				}
+				return true;
+			}, IntPtr.Zero);
+			return found;
+		}
+
+		[DllImport("user32.dll")]
+		private static extern bool EnumWindows(EnumWindowProc lpEnumFunc, IntPtr lParam);
+
 		/// <summary>
 		/// GetSystemMetrics 的指标编号。放大镜用它取虚拟屏幕的**物理像素**矩形。
 		/// </summary>

@@ -1408,12 +1408,29 @@ namespace PPTServiceUltra
 		private void RightDownForPptContextMenu(object sender, MouseHelperEventArgs e)
 		{
 			_rightMenuOpen = true;
+			AnnotationController.MarkContextMenuDown();
+			// 先恢复工具栏层级（内部 ApplyForegroundChain 会 Show 批注窗口）。
 			RecoverToolbarAfterPptContextMenu(sender, e);
+			// 再收起批注窗口让出右键菜单：必须排在 Recover 之后，
+			// 否则 Recover 里的 ApplyForegroundChain 会把刚隐藏的窗口又 Show 回来。
+			// 只隐藏窗口、不清笔迹；RightUp 时恢复。
+			if (UserConfigManager.Load().UseSelfAnnotation &&
+				AnnotationBoard.UseIndependentBoardWindow)
+			{
+				SyntacticSugar.CurrentDispatcherBeginInvoke(() =>
+					AnnotationController.SuspendForContextMenu());
+			}
 		}
 
 		private void RightUpForPptContextMenu(object sender, MouseHelperEventArgs e)
 		{
 			_rightMenuOpen = false;
+			// 右键菜单关闭后恢复批注窗口（放映仍在时）。不清笔迹。
+			if (UserConfigManager.Load().UseSelfAnnotation &&
+				AnnotationBoard.UseIndependentBoardWindow)
+			{
+				AnnotationController.ResumeForContextMenu();
+			}
 			RecoverToolbarAfterPptContextMenu(sender, e);
 		}
 
