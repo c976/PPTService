@@ -48,7 +48,7 @@ namespace PPTServiceUltra
 		/// <summary>最近一次右键按下的时间（Tick），用于识别「右键菜单导致的假 ShowEnd」。</summary>
 		private static long _lastContextMenuTick;
 		/// <summary>右键保护期：这段时间内到达的 ShowEnd 视为右键菜单抖动，不清笔迹。</summary>
-		private static readonly int ContextMenuGuardMilliseconds = 1200;
+		private static readonly int ContextMenuGuardMilliseconds = 700;
 
 		/// <summary>
 		/// 开关：鼠标模式给工具栏挂 WS_EX_NOACTIVATE（点击不激活、不抢 PPT 前台），
