@@ -451,9 +451,10 @@ namespace PPTServiceUltra
 			{
 				return "None";
 			}
-			// Default：以当前这场放映的真实进程为准（Office 2016+ 底部，其余两侧）。
-			// 不再直接读全局版本状态，避免 Office→WPS→Office 后被旧通道状态污染。
-			return ProcessHelper.IsShowOffice2016OrLater() ? "Bottom" : "Sides";
+			// Default：明确识别出 WPS 时走两边；其余情况（Office 2016+，以及分辨不出
+			// 是 WPS 还是 Office 的默认情形）一律走底部。此前分辨不出时返回 Sides，
+			// 导致默认布局落在两边，与期望的底部不符。
+			return ProcessHelper.IsShowWps() ? "Sides" : "Bottom";
 		}
     }
 }

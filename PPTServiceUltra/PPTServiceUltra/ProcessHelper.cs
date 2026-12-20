@@ -733,6 +733,28 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
+		/// 当前这场放映是否明确是 WPS（进程名 wpp/wps）。用于翻页按钮默认布局：
+		/// 明确 WPS 走两边，其余（含分辨不出演示程序）走底部。
+		/// </summary>
+		public static bool IsShowWps()
+		{
+			try
+			{
+				string processName = _currentShowProcessName;
+				if (string.IsNullOrWhiteSpace(processName))
+				{
+					IntPtr foreground = WindowsApi.GetForegroundWindow();
+					processName = GetProcessNameByWindow(foreground);
+				}
+				return !string.IsNullOrWhiteSpace(processName) && IsWpsProcessName(processName);
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
+		/// <summary>
 		/// ROT窗口检测 / 窗口事件检测共用的版本识别：以真实放映窗口进程为准。
 		/// </summary>
 		public static void UpdatePptVersionFromSlideShowProcess()

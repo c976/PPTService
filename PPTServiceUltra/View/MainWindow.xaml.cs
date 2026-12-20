@@ -934,6 +934,16 @@ namespace PPTServiceUltra
 				{
 					return;
 				}
+				// 【过期 ShowEnd 守卫】ShowEnd 的清理是 BeginInvoke 延迟执行的。
+				// 切换批注方式/驱动抖动时会出现 ShowEnd → ShowBegin 同一秒连续触发：
+				// ShowEnd 投递的清理还没执行，ShowBegin 已把 IsShowing 恢复成 true。
+				// 此时若仍执行清理，会在放映进行中把 Opacity 设 0、停掉 UpdateTimer/
+				// MouseHelper、清笔迹 —— 工具栏消失且重新放映也不恢复（定时器已停）。
+				// 真 ShowEnd 时驱动已把 IsShowing 置 false，所以这里为 true 必是过期回调。
+				if (PptOperator.Instance != null && PptOperator.Instance.IsShowing)
+				{
+					return;
+				}
 				// 结束放映：立即退订缩略图切页事件。放映外的任何列表清空/重建
 				// 都不会触发 GotoSlide；下一场放映在 DoAfterAnalyzePpt 里重新订阅。
 				_slideListReady = false;
