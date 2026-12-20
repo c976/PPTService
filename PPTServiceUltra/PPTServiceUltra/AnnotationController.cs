@@ -209,14 +209,6 @@ namespace PPTServiceUltra
 				return;
 			}
 			_annotationWindow.FollowSlideShowWindow();
-			// 假 ShowEnd（右键菜单导致）曾把批注窗口 Hide 掉以让出菜单，
-			// 菜单关闭后若放映仍在继续，这里要把批注窗口重新显示出来。
-			// 真放映结束时 IsShowing=false，不会走到这里，不影响正常 Hide。
-			if (!_annotationWindow.IsVisible &&
-				PptOperator.Instance != null && PptOperator.Instance.IsShowing)
-			{
-				_annotationWindow.Show();
-			}
 			WindowStateHelper.SetForegroundChain(_toolbarWindow, _annotationWindow);
 		}
 
@@ -230,52 +222,24 @@ namespace PPTServiceUltra
 		}
 
 		/// <summary>
-		/// 右键菜单即将弹出时临时让出批注窗口：只隐藏窗口、绝不清笔迹。
-		/// 独立批注窗口以 owner 链挂在放映之上，笔模式下会盖住 PowerPoint 的
-		/// 原生右键菜单（WinEvent/COMPlus 通道下尤其明显）。右键期间先收起，
-		/// RightUp 后再由 ResumeForContextMenu 恢复。
+		/// 判断当前到达的 ShowEnd 是否由「右键菜单弹出」造成的假事件。
+		/// ROT/WinEvent/COMPlus 通道下右键菜单弹出瞬间会误投递 ShowEnd，
+		/// 放映其实根本没结束。此时整个 ShowEnd 清理链（清笔迹、停定时器、
+		/// 停鼠标钩子、切鼠标模式）都不能执行，否则工具栏消失、焦点丢失、
+		/// 笔迹被清。判据：右键菜单窗口正开着，或处于右键保护期内。
 		/// </summary>
-		public static void SuspendForContextMenu()
+		public static bool IsContextMenuShowEnd()
 		{
-			if (!UseIndependentBoardWindow || _annotationWindow == null)
-			{
-				return;
-			}
+			bool menuOpen = false;
 			try
 			{
-				if (_annotationWindow.IsVisible)
-				{
-					_annotationWindow.Hide();
-				}
+				menuOpen = WindowsApi.IsPopupMenuOpen();
 			}
-			catch (Exception ex)
-			{
-				Log.WriteError("AnnotationController.SuspendForContextMenu: " + ex.Message);
-			}
-		}
-
-		/// <summary>右键菜单关闭后恢复批注窗口（放映仍在继续时）。不清笔迹。</summary>
-		public static void ResumeForContextMenu()
-		{
-			if (!UseIndependentBoardWindow || _annotationWindow == null)
-			{
-				return;
-			}
-			if (PptOperator.Instance == null || !PptOperator.Instance.IsShowing)
-			{
-				return;
-			}
-			try
-			{
-				if (!_annotationWindow.IsVisible)
-				{
-					_annotationWindow.Show();
-				}
-			}
-			catch (Exception ex)
-			{
-				Log.WriteError("AnnotationController.ResumeForContextMenu: " + ex.Message);
-			}
+			catch { }
+			bool inGuard =
+				_lastContextMenuTick > 0 &&
+				(DateTime.Now.Ticks - _lastContextMenuTick) < TimeSpan.TicksPerMillisecond * ContextMenuGuardMilliseconds;
+			return menuOpen || inGuard;
 		}
 
 		public static void Hide()
@@ -284,23 +248,10 @@ namespace PPTServiceUltra
 			// 外层 TryCatchAction 只包住「投递委托」这一步，回调内抛出的异常它抓不到，
 			// 会导致后续 ResetModeToMouse 等整条链中断。任一步失败都不能挡住其余清理。
 			// 【精准判断右键菜单】Hide() 由 ShowEnd 的 BeginInvoke 异步执行。
-			// ROT/WinEvent/COMPlus 通道下右键弹出菜单的瞬间会误投递 ShowEnd → 走到这里，
-			// 放映其实根本没结束。若判定为右键引发的假 ShowEnd，整个清理都不能做
-			// （清笔迹、折叠批注窗口、改穿透态都会破坏批注），直接返回；
-			// 批注窗口的临时让位/恢复完全由 SuspendForContextMenu / ResumeForContextMenu 管理。
-			bool menuOpen = false;
-			try
-			{
-				menuOpen = WindowsApi.IsPopupMenuOpen();
-			}
-			catch { }
-			// 双保险：右键保护期内（RightDown 刚发生）也视为假 ShowEnd。
-			// BeginInvoke 的 Hide 可能晚于菜单关闭执行，此时菜单检测为 false，
-			// 靠时间戳仍能识别出这是右键引发的抖动。
-			bool inContextMenuGuard =
-				_lastContextMenuTick > 0 &&
-				(DateTime.Now.Ticks - _lastContextMenuTick) < TimeSpan.TicksPerMillisecond * ContextMenuGuardMilliseconds;
-			if (menuOpen || inContextMenuGuard)
+			// 若判定为右键引发的假 ShowEnd，整个清理都不能做（清笔迹、折叠批注
+			// 窗口、改穿透态都会破坏批注），直接返回。主防线在 MainWindow.ShowEnd
+			// 入口，这里是被绕过时的兜底。
+			if (IsContextMenuShowEnd())
 			{
 				return;
 			}

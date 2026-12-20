@@ -332,6 +332,15 @@ namespace PPTServiceUltra
 
 		public void _pptOperatorShowBegin(object sender, EventArgs e)
 		{
+			// 【假 ShowBegin 守卫】右键菜单弹出瞬间，ROT 驱动的 window-only fallback
+			// 会在误投递 ShowEnd 后又补发一次 ShowBegin（日志已证实同一秒内
+			// ShowEnd→ShowBegin→Hide）。这个假 ShowBegin 里的 Show()/SetForegroundWindow/
+			// ApplyForegroundChain 会抢焦点，把正打开的右键菜单弄消失。
+			// 放映根本没结束也不需要重新初始化，直接跳过。真放映开始时不会有右键时间戳。
+			if (AnnotationController.IsContextMenuShowEnd())
+			{
+				return;
+			}
 			// 显示态（Show + Opacity）先行，且用独立 try 保护：
 			// 本方法有两个订阅者（MainWindow 自身 + ViewHelper.Instance_ShowBegin 的
 			// 「窗口已存在只刷新」分支），放映开始时常被调用两次；外层 TryCatchAction
@@ -904,10 +913,26 @@ namespace PPTServiceUltra
 
 		private void ShowEnd()
 		{
+			// 【假 ShowEnd 主防线】ROT/WinEvent/COMPlus 通道下右键菜单弹出瞬间，
+			// 驱动会误投递 ShowEnd（日志已证实：RightDown→ShowEnd→ShowBegin 同一秒）。
+			// 放映其实没结束。若此时执行完整清理，会 Opacity=0、停掉 UpdateTimer 和
+			// MouseHelper（焦点/右键恢复链路全断）、切回鼠标模式、清笔迹——
+			// 表现就是「右键后工具栏/批注立即消失、焦点丢失、笔迹被清」。
+			// 直接跳过整个 ShowEnd；紧接着的 ShowBegin 会恢复一切。
+			if (AnnotationController.IsContextMenuShowEnd())
+			{
+				return;
+			}
 			SyntacticSugar.TryCatchAction(() =>
 			{
 			SyntacticSugar.CurrentDispatcherBeginInvoke(() =>
 			{
+				// 经过 BeginInvoke 延迟后菜单可能已关闭，这里再判一次，
+				// 避免「投递时不是假事件、执行时已是」的时序漏洞。
+				if (AnnotationController.IsContextMenuShowEnd())
+				{
+					return;
+				}
 				// 结束放映：立即退订缩略图切页事件。放映外的任何列表清空/重建
 				// 都不会触发 GotoSlide；下一场放映在 DoAfterAnalyzePpt 里重新订阅。
 				_slideListReady = false;
@@ -1409,28 +1434,15 @@ namespace PPTServiceUltra
 		{
 			_rightMenuOpen = true;
 			AnnotationController.MarkContextMenuDown();
-			// 先恢复工具栏层级（内部 ApplyForegroundChain 会 Show 批注窗口）。
-			RecoverToolbarAfterPptContextMenu(sender, e);
-			// 再收起批注窗口让出右键菜单：必须排在 Recover 之后，
-			// 否则 Recover 里的 ApplyForegroundChain 会把刚隐藏的窗口又 Show 回来。
-			// 只隐藏窗口、不清笔迹；RightUp 时恢复。
-			if (UserConfigManager.Load().UseSelfAnnotation &&
-				AnnotationBoard.UseIndependentBoardWindow)
-			{
-				SyntacticSugar.CurrentDispatcherBeginInvoke(() =>
-					AnnotationController.SuspendForContextMenu());
-			}
+			// 右键菜单弹出期间完全不碰窗口：Show()/层级重挂/Topmost 翻转都会抢焦点，
+			// 让刚弹出的菜单像被点到别处一样立刻消失。假 ShowEnd 已由 ShowEnd 入口
+			// 守卫拦截，无需在这里补救；真正的层级恢复放到 RightUp（菜单关闭后）。
 		}
 
 		private void RightUpForPptContextMenu(object sender, MouseHelperEventArgs e)
 		{
 			_rightMenuOpen = false;
-			// 右键菜单关闭后恢复批注窗口（放映仍在时）。不清笔迹。
-			if (UserConfigManager.Load().UseSelfAnnotation &&
-				AnnotationBoard.UseIndependentBoardWindow)
-			{
-				AnnotationController.ResumeForContextMenu();
-			}
+			// 菜单已关闭，此时恢复工具栏层级不会干扰菜单。
 			RecoverToolbarAfterPptContextMenu(sender, e);
 		}
 
