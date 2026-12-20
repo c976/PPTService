@@ -386,6 +386,16 @@ namespace PPTServiceUltra
                 {
                     ViewHelper.BottomArea?.ResetToolbarToOfficePointer();
                 }
+                else if (AnnotationBoard.UseIndependentBoardWindow &&
+                    PptOperator.Instance != null && PptOperator.Instance.IsShowing)
+                {
+                    // 放映中重新启用自实现批注：SetEnabled(true) 只重建并显示批注窗口，
+                    // 不会重挂 owner 链（放映←批注←工具栏）。关掉批注时工具栏失去 owner
+                    // 约束会顶上来，重新启用后若不补挂，批注层就压在工具栏上面。
+                    // 放映开始时 ShowBegin 会走完整两步，这里只补「放映中切换」这一路径。
+                    // ApplyForegroundChain 幂等（owner 相同不重复赋值），重复调用无害。
+                    AnnotationController.ApplyForegroundChain();
+                }
             }
             ViewHelper.MainWindow?.ApplyPageTurningLayout();
             // 翻页按钮可能已处于淡化态：开关一改就立刻应用，不能等下次点击或下一场放映。
