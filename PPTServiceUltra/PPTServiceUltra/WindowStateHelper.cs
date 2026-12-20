@@ -313,7 +313,7 @@ namespace PPTServiceUltra
 		///
 		/// 只在事件时机调用：放映开始、翻页、点击批注窗口、右键菜单恢复。
 		/// </summary>
-		public static void SetForegroundChain(Window toolbar, Window board)
+		public static void SetForegroundChain(Window toolbar, Window board, bool force = false)
 		{
 			if (toolbar == null || board == null)
 			{
@@ -326,7 +326,7 @@ namespace PPTServiceUltra
 			{
 				return;
 			}
-			if (WindowsApi.HasActivePopup(showHwnd) || IsPresentationUsingOtherWindow(showHwnd))
+			if (!force && (WindowsApi.HasActivePopup(showHwnd) || IsPresentationUsingOtherWindow(showHwnd)))
 			{
 				// 演示程序弹模态框/正用其它窗口时不抢层级。
 				return;

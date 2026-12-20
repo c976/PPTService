@@ -196,7 +196,7 @@ namespace PPTServiceUltra
 		/// 事件驱动地重挂层级链（放映开始 / 翻页 / 点击批注窗口时调用）。
 		/// 先同步批注窗口位置尺寸到放映窗口，再重建 owner 链；不再由每 tick 抢 z 序。
 		/// </summary>
-		public static void ApplyForegroundChain()
+		public static void ApplyForegroundChain(bool force = false)
 		{
 			if (!UseIndependentBoardWindow || _annotationWindow == null)
 			{
@@ -209,7 +209,7 @@ namespace PPTServiceUltra
 				return;
 			}
 			_annotationWindow.FollowSlideShowWindow();
-			WindowStateHelper.SetForegroundChain(_toolbarWindow, _annotationWindow);
+			WindowStateHelper.SetForegroundChain(_toolbarWindow, _annotationWindow, force);
 		}
 
 		/// <summary>

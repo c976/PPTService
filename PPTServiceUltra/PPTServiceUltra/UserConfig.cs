@@ -403,7 +403,11 @@ namespace PPTServiceUltra
                         // 但 native owner 已非空时 WPF 的 Owner 赋值可能不生效 →
                         // 批注层压不下工具栏。先清 native owner 再重挂完整链。
                         WindowStateHelper.DetachFromPpt(ViewHelper.MainWindow);
-                        AnnotationController.ApplyForegroundChain();
+                        // 强制重挂：切换经过设置窗口，放映窗口的 GetLastActivePopup 可能
+                        // 残留设置窗口的 popup，HasActivePopup 守卫会挡住常规重挂 →
+                        // owner 链建不起来 → 批注层压在工具栏上面。切换是用户主动操作，
+                        // 必须跳过该守卫强制重建。
+                        AnnotationController.ApplyForegroundChain(force: true);
                     }
                     else if (!cfg.UseSelfAnnotation && ViewHelper.MainWindow != null)
                     {
