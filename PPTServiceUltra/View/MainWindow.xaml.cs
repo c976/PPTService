@@ -1363,7 +1363,14 @@ namespace PPTServiceUltra
 					// 抢 z 序 + 写批注窗口位置尺寸 —— 那两条链同 tick 互顶会闪。
 					// 旧单窗口方案仍需维持工具栏 Owner（独立窗口模式下由 owner 链保证），
 					// 但独立窗口模式下 z 序由 owner 链保证，不再调 KeepAboveOwner。
-					if (Opacity > 0.0 && !AnnotationBoard.UseIndependentBoardWindow)
+					// 例外：COM 批注（非自实现）模式下没有批注窗口当中间层，owner 链
+					// 「放映←批注←工具栏」断掉，Close() 补的一次性 MakeAppAbovePpt 又被
+					// ShowEnd 的 DetachFromPpt 清掉、重新放映 ApplyForegroundChain 因无
+					// 批注窗口直接 return —— 此时必须每 tick 维持工具栏对放映窗口的
+					// Owner，否则工具栏掉到放映窗口下面（表现为消失，含重新放映）。
+					if (Opacity > 0.0 &&
+						(!AnnotationBoard.UseIndependentBoardWindow ||
+						 !UserConfigManager.Load().UseSelfAnnotation))
 					{
 						WindowStateHelper.MakeAppAbovePpt(this);
 					}
