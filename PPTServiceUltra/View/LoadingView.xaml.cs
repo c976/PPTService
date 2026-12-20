@@ -107,6 +107,12 @@ namespace PPTServiceUltra
 			CancelAction?.Invoke();
 			Tip = "正在取消...";
 			CancelButton.IsEnabled = false;
+			// 只请求取消上传还不够：PptSharer.Cancel() 仅设标志 + 取消 token，
+			// 上传返回 false 后 AfterShareFailedDo 因 IsCancelShare 直接 return，
+			// 不会 Hide 也不会停 _frame。若此处不走收尾，进度条会停在未满处、
+			// _frame.Continue 永远为 true，表现为「创建二维码界面点取消后卡住关不掉」。
+			// Cancel() 是专门的取消收尾（Hide + 停 frame），必须在这里调用。
+			Cancel();
 		}
 
 		public void Cancel()
