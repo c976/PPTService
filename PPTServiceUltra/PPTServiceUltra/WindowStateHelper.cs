@@ -364,6 +364,17 @@ namespace PPTServiceUltra
 				{
 					toolbar.Owner = board;
 				}
+				// 【关键补一步】从 null/旧 owner 设成 board 时，WPF 会把 toolbar 插到
+				// board 的下面（z 序绑定），表现就是批注层盖住工具栏。设完 owner 后
+				// 必须用 HWND_TOP 显式把 toolbar 提到非置顶 z 序组最前。
+				// 不能用 board 句柄作插入点（owned window 的 z 序绑定会失效），
+				// 与 KeepAboveOwner 同一原理；SWP_NOACTIVATE 不抢焦点。
+				IntPtr toolbarHwnd = new WindowInteropHelper(toolbar).Handle;
+				if (toolbarHwnd != IntPtr.Zero)
+				{
+					int flags = 0x0001 | 0x0002 | 0x0010; // NOSIZE|NOMOVE|NOACTIVATE
+					WindowsApi.SetWindowPos(toolbarHwnd, IntPtr.Zero, 0, 0, 0, 0, flags);
+				}
 			}
 			catch (Exception ex)
 			{
