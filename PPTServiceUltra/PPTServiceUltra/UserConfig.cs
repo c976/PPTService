@@ -386,15 +386,24 @@ namespace PPTServiceUltra
                 {
                     ViewHelper.BottomArea?.ResetToolbarToOfficePointer();
                 }
-                else if (AnnotationBoard.UseIndependentBoardWindow &&
-                    PptOperator.Instance != null && PptOperator.Instance.IsShowing)
+                // 放映中切换批注方式必须立即重挂层级：
+                // 层级现行的是「事件驱动 owner 链」（ShowBegin/翻页/点击/右键重挂），
+                // 切换批注方式不在这些事件里；而 owner 链一旦被打乱，没有每 tick 兜底
+                // 就永远不会自动恢复（847 改事件驱动前的「每 tick 维持」被移除了）。
+                // 这就是「放映中自实现↔Office 互切后层级错乱、要重新放映才正常」的根因。
+                // 两个方向都要处理：
+                // - 切到 COM：批注窗口已关闭，工具栏直接附着放映窗口；
+                // - 切到自实现：重建「放映←批注←工具栏」owner 链。
+                if (PptOperator.Instance != null && PptOperator.Instance.IsShowing)
                 {
-                    // 放映中重新启用自实现批注：SetEnabled(true) 只重建并显示批注窗口，
-                    // 不会重挂 owner 链（放映←批注←工具栏）。关掉批注时工具栏失去 owner
-                    // 约束会顶上来，重新启用后若不补挂，批注层就压在工具栏上面。
-                    // 放映开始时 ShowBegin 会走完整两步，这里只补「放映中切换」这一路径。
-                    // ApplyForegroundChain 幂等（owner 相同不重复赋值），重复调用无害。
-                    AnnotationController.ApplyForegroundChain();
+                    if (cfg.UseSelfAnnotation && AnnotationBoard.UseIndependentBoardWindow)
+                    {
+                        AnnotationController.ApplyForegroundChain();
+                    }
+                    else if (!cfg.UseSelfAnnotation && ViewHelper.MainWindow != null)
+                    {
+                        WindowStateHelper.MakeAppAbovePpt(ViewHelper.MainWindow);
+                    }
                 }
             }
             ViewHelper.MainWindow?.ApplyPageTurningLayout();
