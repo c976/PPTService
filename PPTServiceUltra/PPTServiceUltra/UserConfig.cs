@@ -398,6 +398,11 @@ namespace PPTServiceUltra
                 {
                     if (cfg.UseSelfAnnotation && AnnotationBoard.UseIndependentBoardWindow)
                     {
+                        // 切到自实现：COM 模式下工具栏 native owner 是放映窗口，
+                        // SetForegroundChain 里 toolbar.Owner=board 要改成批注窗口，
+                        // 但 native owner 已非空时 WPF 的 Owner 赋值可能不生效 →
+                        // 批注层压不下工具栏。先清 native owner 再重挂完整链。
+                        WindowStateHelper.DetachFromPpt(ViewHelper.MainWindow);
                         AnnotationController.ApplyForegroundChain();
                     }
                     else if (!cfg.UseSelfAnnotation && ViewHelper.MainWindow != null)
