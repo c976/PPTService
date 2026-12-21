@@ -1466,14 +1466,6 @@ namespace PPTServiceUltra
 			_rightMenuOpen = false;
 			// 菜单已关闭，此时恢复工具栏层级不会干扰菜单。
 			RecoverToolbarAfterPptContextMenu(sender, e);
-			// 右键菜单弹出时工具栏键盘焦点被清成 null，菜单关闭后翻页笔 PgDn
-			// 就没有窗口转发 → 失效（表现为右键后翻页笔失灵，点一下工具栏才恢复）。
-			// 自实现批注下在此主动把焦点拉回工具栏，省去用户手动点一下。
-			if (UserConfigManager.Load().UseSelfAnnotation)
-			{
-				SyntacticSugar.CurrentDispatcherBeginInvoke(() =>
-					AnnotationController.RestoreFocusForSelfAnnotation());
-			}
 		}
 
 		private void RecoverToolbarAfterPptContextMenu(object sender, MouseHelperEventArgs e)

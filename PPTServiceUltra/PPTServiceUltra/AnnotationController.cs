@@ -587,7 +587,7 @@ namespace PPTServiceUltra
 				return;
 			}
 			// 自实现批注下所有模式（含鼠标）焦点都该在工具栏，翻页键由
-			// MainWindow_KeyDown 转发 COM。右键菜单等导致焦点丢失后要能恢复。
+			// MainWindow_KeyDown 转发 COM。鼠标模式也需要能恢复焦点。
 			ApplyFocusForMode(CurrentMode, true);
 		}
 
