@@ -500,13 +500,36 @@ namespace PPTServiceUltra
 				IntPtr hwnd = new WindowInteropHelper(_toolbarWindow).Handle;
 				if (mode == Mode.Mouse)
 				{
-					// 鼠标模式：挂 NOACTIVATE，工具栏点按钮不激活到 PPT 前面；焦点还给 PPT，
-					// PowerPoint 原生翻页照常（方向键 / 翻页笔 / 横滑）。
+					// 鼠标模式：挂 NOACTIVATE（点工具栏按钮不激活到 PPT 前面）。
+					// 焦点归属分两种：
+					//  - COM 批注：焦点还给 PPT，PowerPoint 原生翻页（方向键/翻页笔/横滑）；
+					//  - 自实现批注：焦点必须留在工具栏，翻页键由 MainWindow_KeyDown
+					//    转发 COM（与 RestoreFocusAfterSettings 保持一致）。若把焦点还给
+					//    PPT，翻页笔 PgDn 会被 PPT 吞掉、又不走我们的转发 → 翻页失效，
+					//    且发出模态阻塞提示音；点一下工具栏让焦点落到工具栏后才恢复。
 					SetNoActivateForMode(true, hwnd);
-					IntPtr ppt = PptOperator.Instance.SlideShowWindowIntPtr;
-					if (ppt != IntPtr.Zero)
+					if (!UserConfigManager.Load().UseSelfAnnotation)
 					{
-						WindowsApi.SetForegroundWindow(ppt);
+						IntPtr ppt = PptOperator.Instance.SlideShowWindowIntPtr;
+						if (ppt != IntPtr.Zero)
+						{
+							WindowsApi.SetForegroundWindow(ppt);
+						}
+					}
+					else
+					{
+						// 自实现批注鼠标模式：工具栏持有键盘焦点，翻页键走转发。
+						// 鼠标模式挂了 NOACTIVATE，SetForegroundWindow 可能不接受，
+						// 但仍要把键盘焦点给工具栏，否则 PreviewKeyDown 收不到翻页键。
+						System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+						{
+							try
+							{
+								_toolbarWindow.Focus();
+								System.Windows.Input.Keyboard.Focus(_toolbarWindow);
+							}
+							catch { }
+						});
 					}
 				}
 				else if (hwnd != IntPtr.Zero)
