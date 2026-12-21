@@ -313,7 +313,7 @@ namespace PPTServiceUltra
 		///
 		/// 只在事件时机调用：放映开始、翻页、点击批注窗口、右键菜单恢复。
 		/// </summary>
-		public static void SetForegroundChain(Window toolbar, Window board, bool force = false)
+		public static void SetForegroundChain(Window toolbar, Window board, bool force = false, bool lightweight = false)
 		{
 			if (toolbar == null || board == null)
 			{
@@ -338,11 +338,15 @@ namespace PPTServiceUltra
 				{
 					return;
 				}
-				// Topmost true→false 翻转是重建 z 序的关键：它让「工具栏压住批注窗口」
-				// 立即生效。笔 / 橡皮模式下不能跳过这一步——否则 COM 切回自实现时
-				// 批注层顶在工具栏上面（上一版跳过翻转导致该 bug）。
-				board.Topmost = true;
-				toolbar.Topmost = true;
+				// 【轻量模式】翻页笔/键盘翻页每次都会走到这里，而 Topmost true→false
+				// 翻转会触发 WPF 窗口样式重排，是「翻页时批注层闪一下」的根源。
+				// 轻量模式跳过翻转和激活放映窗口，只保留 owner 检查 + 末尾 HWND_TOP
+				// 补 z 序（那一步才是真正保证「工具栏压住批注」的关键，且不闪）。
+				if (!lightweight)
+				{
+					board.Topmost = true;
+					toolbar.Topmost = true;
+				}
 				WindowInteropHelper boardHelper = new WindowInteropHelper(board);
 				if (boardHelper.Owner != showHwnd)
 				{
@@ -352,12 +356,15 @@ namespace PPTServiceUltra
 				// 只跳过「激活放映窗口」这一步，避免夺走工具栏焦点；Topmost 翻转保留。
 				bool penMode = UserConfigManager.Load().UseSelfAnnotation &&
 					AnnotationController.CurrentMode != AnnotationController.Mode.Mouse;
-				if (!penMode)
+				if (!penMode && !lightweight)
 				{
 					WindowsApi.SetActiveWindow(showHwnd);
 				}
-				board.Topmost = false;
-				toolbar.Topmost = false;
+				if (!lightweight)
+				{
+					board.Topmost = false;
+					toolbar.Topmost = false;
+				}
 				// 工具栏以 WPF Owner 挂到批注窗口，形成 放映←批注←工具栏 链。
 				// 只在 owner 不同时赋值，避免重复赋值抬高 z 序。
 				if (!ReferenceEquals(toolbar.Owner, board))

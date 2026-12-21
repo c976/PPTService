@@ -284,7 +284,7 @@ namespace PPTServiceUltra
                         }
                         if (!hasRedo)
                         {
-                            buttons.Insert(insertAt, JObject.FromObject(new ToolbarButtonSetting { Id = "Redo", Visible = true }));
+                            buttons.Insert(insertAt, JObject.FromObject(new ToolbarButtonSetting { Id = "Redo", Visible = false }));
                             changed = true;
                         }
                     }
@@ -311,7 +311,7 @@ namespace PPTServiceUltra
                     new ToolbarButtonSetting { Id = "Pen", Visible = true },
                     new ToolbarButtonSetting { Id = "Rubber", Visible = true },
                     new ToolbarButtonSetting { Id = "Undo", Visible = true },
-                    new ToolbarButtonSetting { Id = "Redo", Visible = true },
+                    new ToolbarButtonSetting { Id = "Redo", Visible = false },
                     new ToolbarButtonSetting { Id = "Magnifier", Visible = true },
                     new ToolbarButtonSetting { Id = "InnerBoard", Visible = true }
                 },

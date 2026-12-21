@@ -1043,7 +1043,15 @@ namespace PPTServiceUltra
 				PlayHiddenRightCenterButtonGridStoryboard();
 				FridayReporter.ReportEventImmediately(EventID.PptShowBegin);
 				// 模拟放映时保持主窗口键盘焦点（ESC / 方向键翻页）。
-				if (!DebugMode.IsEnabled &&
+				// 【自实现批注笔模式不能抢焦点给 PPT】缩略图分析完成（约1秒后）会走到
+				// 这里。若笔/橡皮模式下把焦点抢回 PPT，用户会看到「工具栏刚显示时翻页笔
+				// 能翻页，约1秒后就不行」——因为翻页笔 PgDn 发给了 PPT 前台，而笔模式
+				// 下键盘焦点本应留在工具栏（由 MainWindow_KeyDown 转发），焦点被抢走后
+				// PgDn 没人处理、还发出模态阻塞提示音。笔模式必须保持工具栏焦点，
+				// 只有鼠标模式（PPT 原生翻页）才把焦点还给 PPT。
+				bool selfAnnotationPenMode = UserConfigManager.Load().UseSelfAnnotation &&
+					AnnotationController.CurrentMode != AnnotationController.Mode.Mouse;
+				if (!DebugMode.IsEnabled && !selfAnnotationPenMode &&
 					!WindowStateHelper.IsPresentationUsingOtherWindow(PptOperator.Instance.SlideShowWindowIntPtr))
 				{
 					WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);

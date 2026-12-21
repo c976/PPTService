@@ -196,7 +196,7 @@ namespace PPTServiceUltra
 		/// 事件驱动地重挂层级链（放映开始 / 翻页 / 点击批注窗口时调用）。
 		/// 先同步批注窗口位置尺寸到放映窗口，再重建 owner 链；不再由每 tick 抢 z 序。
 		/// </summary>
-		public static void ApplyForegroundChain(bool force = false)
+		public static void ApplyForegroundChain(bool force = false, bool lightweight = false)
 		{
 			if (!UseIndependentBoardWindow || _annotationWindow == null)
 			{
@@ -208,8 +208,13 @@ namespace PPTServiceUltra
 			{
 				return;
 			}
-			_annotationWindow.FollowSlideShowWindow();
-			WindowStateHelper.SetForegroundChain(_toolbarWindow, _annotationWindow, force);
+			// 轻量模式（翻页用）：不跟放映窗口尺寸（避免动画期间尺寸抖动），
+			// 只补 z 序。常规模式仍同步尺寸。
+			if (!lightweight)
+			{
+				_annotationWindow.FollowSlideShowWindow();
+			}
+			WindowStateHelper.SetForegroundChain(_toolbarWindow, _annotationWindow, force, lightweight);
 		}
 
 		/// <summary>
@@ -520,7 +525,11 @@ namespace PPTServiceUltra
 					// 若键盘焦点不在 MainWindow，MainWindow_KeyDown 收不到翻页键，
 					// 自实现批注下翻页笔/键盘翻页就失效（鼠标模式焦点在 PPT、走原生翻页故正常）。
 					// 显式在 UI 线程把键盘焦点给工具栏，让翻页键能被捕获并转发到 PPT COM。
-					System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+					// 【必须同步 Invoke】原来用 BeginInvoke 异步投递，放映刚开始时窗口还在
+					// 初始化，异步焦点设置要么太晚、要么被随后的显示逻辑覆盖 → 键盘焦点
+					// 悬空，翻页笔 PgDn 被吞并发出「模态阻塞」提示音，必须手动点一次工具栏
+					// 才能真正落焦。改同步 Invoke 保证焦点在 SetEnabled 返回前就位。
+					Action focusAction = () =>
 					{
 						try
 						{
@@ -534,7 +543,8 @@ namespace PPTServiceUltra
 						{
 							// 焦点设置失败不影响批注本身。
 						}
-					}));
+					};
+					System.Windows.Application.Current?.Dispatcher.Invoke(focusAction);
 				}
 			}
 			catch (Exception)

@@ -554,9 +554,10 @@ namespace PPTServiceUltra
 
 		public void NextPage()
 		{
-			// 工具主动翻页前先摆稳层级（放映 ← 批注 ← 工具栏），让放映窗口
-			// 重绘时批注层已就位；COM 翻页事件里不再重挂，避免每次切 Topmost 闪动。
-			AnnotationController.ApplyForegroundChain();
+			// 工具主动翻页前先摆稳层级（放映 ← 批注 ← 工具栏）。用轻量模式：
+			// 只补 z 序、不切 Topmost、不跟尺寸——Topmost 翻转会让批注层闪一下，
+			// 翻页笔每次翻页都走这里，必须用轻量版。
+			AnnotationController.ApplyForegroundChain(lightweight: true);
 			if (DebugMode.IsEnabled)
 			{
 				_debugPage = Math.Min(DebugMode.SlidesCount, _debugPage + 1);
@@ -571,7 +572,7 @@ namespace PPTServiceUltra
 
 		public void PreviousPage()
 		{
-			AnnotationController.ApplyForegroundChain();
+			AnnotationController.ApplyForegroundChain(lightweight: true);
 			if (DebugMode.IsEnabled)
 			{
 				_debugPage = Math.Max(1, _debugPage - 1);
