@@ -391,15 +391,11 @@ namespace PPTServiceUltra
 					{
 						WindowStateHelper.MakeAppAbovePpt(this);
 					}
-					// 【自实现批注不抢焦点给 PPT】ShowBegin 会被 ROT 驱动重复触发
-					// （日志实证：放映开始后约几秒又来一次，把焦点抢回 PPT，导致翻页笔
-					// 失效）。自实现批注下翻页键由 MainWindow_KeyDown 转发 COM，焦点必须
-					// 留在工具栏；SetEnabled 里的 ApplyFocusForMode 会正确设置焦点。
-					// 只有 COM 批注模式才把焦点还给 PPT 走原生翻页。
-					if (!UserConfigManager.Load().UseSelfAnnotation)
-					{
-						WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);
-					}
+					// 放映开始先把 PPT 设为前台，工具栏作为 owned window 随之浮到放映之上
+					// （去掉这行会导致「第一次放映工具栏不显示、要手动右键才出来」）。
+					// 焦点随后由 SetEnabled → ApplyFocusForMode 拉回工具栏（自实现批注下），
+					// 放映过程中若 PowerPoint 又抢走前台，由 UpdateTimer 的焦点兜底恢复。
+					WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);
 					AdjustFontSizeAndStyle();
 					ViewHelper.BottomArea?.InitializeBottomArea();
 					// 批注层状态同步不依赖任何 COM 调用，必须先做且不受后面 COM 失败影响：
@@ -1470,6 +1466,14 @@ namespace PPTServiceUltra
 			_rightMenuOpen = false;
 			// 菜单已关闭，此时恢复工具栏层级不会干扰菜单。
 			RecoverToolbarAfterPptContextMenu(sender, e);
+			// 右键菜单弹出时工具栏键盘焦点被清成 null，菜单关闭后翻页笔 PgDn
+			// 就没有窗口转发 → 失效（表现为右键后翻页笔失灵，点一下工具栏才恢复）。
+			// 自实现批注下在此主动把焦点拉回工具栏，省去用户手动点一下。
+			if (UserConfigManager.Load().UseSelfAnnotation)
+			{
+				SyntacticSugar.CurrentDispatcherBeginInvoke(() =>
+					AnnotationController.RestoreFocusForSelfAnnotation());
+			}
 		}
 
 		private void RecoverToolbarAfterPptContextMenu(object sender, MouseHelperEventArgs e)

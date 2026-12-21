@@ -582,12 +582,15 @@ namespace PPTServiceUltra
 		/// </summary>
 		public static void RestoreFocusForSelfAnnotation()
 		{
-			if (!UserConfigManager.Load().UseSelfAnnotation || CurrentMode == Mode.Mouse)
+			if (!UserConfigManager.Load().UseSelfAnnotation)
 			{
 				return;
 			}
+			// 自实现批注下所有模式（含鼠标）焦点都该在工具栏，翻页键由
+			// MainWindow_KeyDown 转发 COM。右键菜单等导致焦点丢失后要能恢复。
 			ApplyFocusForMode(CurrentMode, true);
 		}
+
 
 		/// <summary>
 		/// 缩略图面板/板中板等工具面板打开期间，工具栏自己持有焦点，
