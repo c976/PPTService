@@ -391,7 +391,15 @@ namespace PPTServiceUltra
 					{
 						WindowStateHelper.MakeAppAbovePpt(this);
 					}
-					WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);
+					// 【自实现批注不抢焦点给 PPT】ShowBegin 会被 ROT 驱动重复触发
+					// （日志实证：放映开始后约几秒又来一次，把焦点抢回 PPT，导致翻页笔
+					// 失效）。自实现批注下翻页键由 MainWindow_KeyDown 转发 COM，焦点必须
+					// 留在工具栏；SetEnabled 里的 ApplyFocusForMode 会正确设置焦点。
+					// 只有 COM 批注模式才把焦点还给 PPT 走原生翻页。
+					if (!UserConfigManager.Load().UseSelfAnnotation)
+					{
+						WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);
+					}
 					AdjustFontSizeAndStyle();
 					ViewHelper.BottomArea?.InitializeBottomArea();
 					// 批注层状态同步不依赖任何 COM 调用，必须先做且不受后面 COM 失败影响：
