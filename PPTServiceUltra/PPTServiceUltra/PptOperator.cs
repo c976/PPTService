@@ -27,6 +27,21 @@ namespace PPTServiceUltra
 		private WinEventPptDriver _winEvent;
 		private IPptDriver _active;
 		private string _mode = UserConfig.InvokeModeAuto;
+
+		// ===== 诊断探针：当前实际生效的通道（测完删除）=====
+		public string DiagnosticActiveChannel
+		{
+			get
+			{
+				IPptDriver a = Active;
+				if (a == _com) return "COM";
+				if (a == _comPlus) return "ComPlus";
+				if (a == _winEvent) return "WinEvent";
+				if (a == _rot) return "ROT";
+				return a == null ? "null" : a.GetType().Name;
+			}
+		}
+
 		// 放映中改调用方式时暂存，放映结束再真正切换；避免"配置已保存但通道没换"。
 		private string _pendingMode;
 		// 当前实际生效的通道名：用于判断是否真的需要重启驱动。

@@ -360,6 +360,8 @@ namespace PPTServiceUltra
 				});
 			});
 
+			KpInstallHook();
+
 			SyntacticSugar.TryCatchAction(() =>
 			{
 				WindowStateHelper.UpdateWindowRect(this);
@@ -445,6 +447,7 @@ namespace PPTServiceUltra
 
 		private void _pptOperatorShowEnd(object sender, EventArgs e)
 		{
+			KpUninstallHook();
 			ShowEnd();
 		}
 
@@ -501,12 +504,12 @@ namespace PPTServiceUltra
 			SyntacticSugar.CurrentDispatcherBeginInvoke(DispatcherPriority.Background, UpdatePageIndex);
 			RestorePptOrAnnotationFocus(true);
 			PptAnalyzer.CurrentShowPosition = _currentPageIndex;
-			// 面板展开后，已导出页由 UpdateListBoxItem/UpdateTimer 按每 tick 8 张
-			// 的节流逐批解码显示（这是防卡顿的刻意设计，不在此一次性解码全部）。
-			// 只导出当前页附近的缩略图，不再全量导出所有页：
-			// 196 页全量导出要几秒、持续抢演示程序主线程（WPS/Office 都卡）。
-			// 滚动到新区域时由 EnsureVisibleThumbnailsLoaded 补导。
-			PptAnalyzer.EnsureThumbnailsInRange(_currentPageIndex, 8);
+			// 二维码已全量导出则直接复用；否则只导出当前可见范围（用户拉到哪里导哪里）。
+			// 放映开场 ResetForNewShow 已清缓存强制重建，这里不再 Reset（否则会清掉二维码导出的图片）。
+			if (!PptAnalyzer.IsAnalyzeOver())
+			{
+				PptAnalyzer.EnsureThumbnailsInRange(_currentPageIndex, 8);
+			}
 		}
 
 		private void ShowRightSlideManagerView_OnCompleted(object sender, EventArgs e)
@@ -517,9 +520,11 @@ namespace PPTServiceUltra
 			SyntacticSugar.CurrentDispatcherBeginInvoke(DispatcherPriority.Background, UpdatePageIndex);
 			RestorePptOrAnnotationFocus(true);
 			PptAnalyzer.CurrentShowPosition = _currentPageIndex;
-			// 同左侧：已导出页走每 tick 8 张的节流解码，不一次性解码全部。
-			// 同左侧：只导出当前页附近，不全量导出。
-			PptAnalyzer.EnsureThumbnailsInRange(_currentPageIndex, 8);
+			// 同左侧：二维码已全量导出则复用，否则按需导出。
+			if (!PptAnalyzer.IsAnalyzeOver())
+			{
+				PptAnalyzer.EnsureThumbnailsInRange(_currentPageIndex, 8);
+			}
 		}
 
 		private void HiddenLeftSlideManagerView_OnCompleted(object sender, EventArgs e)
@@ -911,7 +916,9 @@ namespace PPTServiceUltra
 				SetListBoxItem(placeholders);
 				DoAfterAnalyzePpt();
 				// 启动后台全量导出（延迟 3s 避开放映启动的 COM 高峰，当前页优先）。
-				PptAnalyzer.StartExportAllAsync();
+				// 放映开始不再自动全量导出缩略图：196 页逐页 Slide.Export 会持续占住
+				// PowerPoint 主线程，导致放映窗口失去键盘焦点、翻页笔/键盘翻页失效。
+				// 改为打开缩略图面板时才强制全量导出（见 ShowLeft/RightSlideManagerView_OnCompleted）。
 				_prePptFilePath = pptFilePath;
 			});
 		}
@@ -1053,8 +1060,7 @@ namespace PPTServiceUltra
 				// 焦点抢回 PPT，翻页笔 PgDn 会发到 PPT 前台、又不走我们的转发 → 失效 +
 				// 模态阻塞提示音，用户表现为「刚显示能翻页、约1秒后不行，点一下工具栏
 				// 才恢复」。只有 COM 批注模式才需要把焦点还给 PPT 走原生翻页。
-				bool selfAnnotation = UserConfigManager.Load().UseSelfAnnotation;
-				if (!DebugMode.IsEnabled && !selfAnnotation &&
+				if (!DebugMode.IsEnabled &&
 					!WindowStateHelper.IsPresentationUsingOtherWindow(PptOperator.Instance.SlideShowWindowIntPtr))
 				{
 					WindowsApi.SetForegroundWindow(PptOperator.Instance.SlideShowWindowIntPtr);
@@ -1611,6 +1617,132 @@ namespace PPTServiceUltra
 		{
 			QrImage.Visibility = Visibility.Collapsed;
 			QrGrid.Visibility = Visibility.Collapsed;
+		}
+
+		// ===== 诊断：真实键盘焦点 HWND（测完删除）=====
+		[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+		private struct KpGuiThreadInfo
+		{
+			public int cbSize;
+			public int flags;
+			public IntPtr hwndActive;
+			public IntPtr hwndFocus;
+			public IntPtr hwndCapture;
+			public IntPtr hwndMenuOwner;
+			public IntPtr hwndMoveSize;
+			public IntPtr hwndCaret;
+			public System.Drawing.Rectangle rcCaret;
+		}
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		private static extern bool GetGUIThreadInfo(uint idThread, ref KpGuiThreadInfo lpgui);
+		private static string KpFocusInfo()
+		{
+			try
+			{
+				IntPtr fg = WindowsApi.GetForegroundWindow();
+				uint fgPid = 0;
+				uint fgThread = GetWindowThreadProcessId(fg, out fgPid);
+				KpGuiThreadInfo gi = new KpGuiThreadInfo();
+				gi.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(KpGuiThreadInfo));
+				if (!GetGUIThreadInfo(fgThread, ref gi)) return "GetGUIThreadInfo-failed fgThread=" + fgThread;
+				IntPtr show = PptOperator.Instance.SlideShowWindowIntPtr;
+				uint focusPid = 0;
+				GetWindowThreadProcessId(gi.hwndFocus, out focusPid);
+				string proc = "";
+				try { proc = Process.GetProcessById((int)focusPid).ProcessName; } catch { }
+				return "fgPid=" + fgPid + " fgThread=" + fgThread + " hwndFocus=" + gi.hwndFocus + " focusPid=" + focusPid + " proc=" + proc + " show=" + show + " focusIsShow=" + (gi.hwndFocus == show);
+			}
+			catch (Exception ex) { return "err:" + ex.Message; }
+		}
+
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+		// 返回真实键盘焦点窗口句柄（用于判断 PPT 是否失去焦点）
+		private static IntPtr KpGetFocusHwnd()
+		{
+			try
+			{
+				KpGuiThreadInfo gi = new KpGuiThreadInfo();
+				gi.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(KpGuiThreadInfo));
+				if (!GetGUIThreadInfo(0, ref gi)) return new IntPtr(-1);
+				return gi.hwndFocus;
+			}
+			catch { return new IntPtr(-1); }
+		}
+
+		private const int KpHookKeyboardLl = 13;
+		private const int KpWmKeyDown = 0x0100;
+		private const int KpVkPrior = 0x21;
+		private const int KpVkNext = 0x22;
+		private const int KpVkLeft = 0x25;
+		private const int KpVkRight = 0x27;
+		private delegate IntPtr KpKeyboardProc(int code, IntPtr wParam, IntPtr lParam);
+		private KpKeyboardProc _kpProc;
+		private IntPtr _kpHook = IntPtr.Zero;
+
+		[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+		private static extern IntPtr SetWindowsHookEx(int idHook, KpKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+		[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+		private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+		[System.Runtime.InteropServices.DllImport("user32.dll")]
+		private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+		[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Auto)]
+		private static extern IntPtr GetModuleHandle(string lpModuleName);
+
+		private void KpInstallHook()
+		{
+			try
+			{
+				if (_kpHook != IntPtr.Zero) return;
+				_kpProc = KpOnKeyboardEvent;
+				_kpHook = SetWindowsHookEx(KpHookKeyboardLl, _kpProc, GetModuleHandle(null), 0);
+				// 【防双翻】统一由本钩子接管翻页，禁用 WinEvent 自带键盘钩子的翻页响应。
+				WinEventPptDriver.KeyboardPageTurnDisabled = true;
+			}
+			catch { }
+		}
+
+		private void KpUninstallHook()
+		{
+			try
+			{
+				if (_kpHook != IntPtr.Zero) { UnhookWindowsHookEx(_kpHook); _kpHook = IntPtr.Zero; _kpProc = null; }
+				WinEventPptDriver.KeyboardPageTurnDisabled = false;
+			}
+			catch { }
+		}
+
+		private IntPtr KpOnKeyboardEvent(int code, IntPtr wParam, IntPtr lParam)
+		{
+			try
+			{
+				if (code >= 0 && wParam == (IntPtr)KpWmKeyDown)
+				{
+					int vk = System.Runtime.InteropServices.Marshal.ReadInt32(lParam);
+					if (vk == KpVkNext || vk == KpVkPrior || vk == KpVkLeft || vk == KpVkRight)
+					{
+						// 【接管】焦点悬空时（FocusedElement==null，HandleKeyDown 不会触发），
+						// 走和工具栏按钮相同的翻页路径。焦点在工具栏时放行，避免双翻。
+						// 【必须异步投递】WH_KEYBOARD_LL 回调是"输入同步调用"，Windows 禁止在其中
+						// 做 COM 跨进程调用（RPC_E_CANTCALLOUT_ININPUTSYNCCALL，被各通道 catch 静默吞掉）。
+						// 用 Dispatcher.BeginInvoke 投递到正常消息循环，等回调返回后再调 NextPage。
+						if (System.Windows.Input.Keyboard.FocusedElement == null)
+						{
+							System.Windows.Input.Key kpKey = vk == KpVkNext ? System.Windows.Input.Key.Next
+								: vk == KpVkPrior ? System.Windows.Input.Key.Prior
+								: vk == KpVkLeft ? System.Windows.Input.Key.Left
+								: System.Windows.Input.Key.Right;
+							SyntacticSugar.CurrentDispatcherBeginInvoke(() =>
+							{
+								AnnotationController.HandleKeyDown(kpKey);
+							});
+						}
+					}
+				}
+			}
+			catch { }
+			return CallNextHookEx(_kpHook, code, wParam, lParam);
 		}
 
 	}

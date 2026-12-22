@@ -30,6 +30,11 @@ namespace PPTServiceUltra
 		private const int VkRight = 0x27;
 		private const int VkNext = 0x22;
 
+		// 【防双翻】MainWindow 的全局钩子接管翻页期间，临时禁用本通道自带键盘钩子的翻页响应。
+		// 两个 WH_KEYBOARD_LL 钩子会对同一按键各翻一次；本通道钩子只是加速手段（非必需路径），
+		// 禁用后翻页统一由 MainWindow 钩子调 NextPage/PreviousPage 走各通道实现。
+		internal static bool KeyboardPageTurnDisabled;
+
 		// WinEvent 自带一套 COM 后期绑定读取页码，不复用 COMPlus/ROT 驱动状态。
 		// ProgID 与 CLSID 与 ClassroomAnnotation 的 Office.cs 保持一致：
 		//   WPS  → KWPP.Application / CLSID {44720441-...-A48}
@@ -323,18 +328,20 @@ namespace PPTServiceUltra
 
 		private IntPtr OnKeyboardEvent(int code, IntPtr wParam, IntPtr lParam)
 		{
-			if (code >= 0 && wParam == (IntPtr)WmKeyDown && IsShowForeground())
-			{
-				int virtualKey = Marshal.ReadInt32(lParam);
-				if (virtualKey == VkRight || virtualKey == VkNext)
-				{
-					RaiseNextSlide();
-				}
-				else if (virtualKey == VkLeft || virtualKey == VkPrior)
-				{
-					RaisePreviousSlide();
-				}
-			}
+			// 【去掉 WinEvent 本地页码计算 —— 注释保留，出问题可恢复】
+			// 原逻辑：键盘翻页后 RaiseNextSlide/RaisePreviousSlide（基类 _currentPage ±1）。
+			// if (!KeyboardPageTurnDisabled && code >= 0 && wParam == (IntPtr)WmKeyDown && IsShowForeground())
+			// {
+			//     int virtualKey = Marshal.ReadInt32(lParam);
+			//     if (virtualKey == VkRight || virtualKey == VkNext)
+			//     {
+			//         RaiseNextSlide();
+			//     }
+			//     else if (virtualKey == VkLeft || virtualKey == VkPrior)
+			//     {
+			//         RaisePreviousSlide();
+			//     }
+			// }
 			return CallNextHookEx(_keyboardHook, code, wParam, lParam);
 		}
 
@@ -662,19 +669,23 @@ namespace PPTServiceUltra
 
 		public override void NextPage()
 		{
+			// 【本轮实验：去掉 WinEvent 本地页码计算 —— 注释保留，出问题可恢复】
+			// 原逻辑：InvokeComView 成功后 RaiseNextSlide（基类 _currentPage +1）。
 			if (InvokeComView("Next"))
 			{
-				RaiseNextSlide();
+				// RaiseNextSlide();
 				return;
 			}
+			// COM 失败兜底：base.NextPage 内部会 SendKey + RaiseNextSlide（本地+1）。
 			base.NextPage();
 		}
 
 		public override void PreviousPage()
 		{
+			// 【本轮实验：去掉 WinEvent 本地页码计算 —— 注释保留，出问题可恢复】
 			if (InvokeComView("Previous"))
 			{
-				RaisePreviousSlide();
+				// RaisePreviousSlide();
 				return;
 			}
 			base.PreviousPage();

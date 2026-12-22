@@ -508,28 +508,11 @@ namespace PPTServiceUltra
 					//    PPT，翻页笔 PgDn 会被 PPT 吞掉、又不走我们的转发 → 翻页失效，
 					//    且发出模态阻塞提示音；点一下工具栏让焦点落到工具栏后才恢复。
 					SetNoActivateForMode(true, hwnd);
-					if (!UserConfigManager.Load().UseSelfAnnotation)
+					IntPtr ppt = PptOperator.Instance.SlideShowWindowIntPtr;
+					// 【836设计】鼠标模式焦点还给PPT，走PowerPoint原生翻页（翻页笔/方向键/横滑）
+					if (ppt != IntPtr.Zero)
 					{
-						IntPtr ppt = PptOperator.Instance.SlideShowWindowIntPtr;
-						if (ppt != IntPtr.Zero)
-						{
-							WindowsApi.SetForegroundWindow(ppt);
-						}
-					}
-					else
-					{
-						// 自实现批注鼠标模式：工具栏持有键盘焦点，翻页键走转发。
-						// 鼠标模式挂了 NOACTIVATE，SetForegroundWindow 可能不接受，
-						// 但仍要把键盘焦点给工具栏，否则 PreviewKeyDown 收不到翻页键。
-						System.Windows.Application.Current?.Dispatcher.Invoke(() =>
-						{
-							try
-							{
-								_toolbarWindow.Focus();
-								System.Windows.Input.Keyboard.Focus(_toolbarWindow);
-							}
-							catch { }
-						});
+						WindowsApi.SetForegroundWindow(ppt);
 					}
 				}
 				else if (hwnd != IntPtr.Zero)

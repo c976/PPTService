@@ -212,6 +212,17 @@ namespace PPTServiceUltra
 						// 让出演示程序主线程：含视频的大 PPT 每页 COM 导出很重，
 						// 不留间隔会让放映画面卡住（WPS 的 Slide.Export 是同步渲染）。
 						Thread.Sleep(30);
+						// 【诊断】导出期间每批后尝试恢复放映窗口焦点（Slide.Export 会让 hwndFocus 变 0）
+						try
+						{
+							IntPtr showHwnd = PptOperator.Instance.SlideShowWindowIntPtr;
+							if (showHwnd != IntPtr.Zero)
+							{
+								WindowsApi.SetForegroundWindow(showHwnd);
+							}
+						}
+						catch { }
+						// 【诊断】导出期间每批后尝试恢复放映窗口焦点（Slide.Export 会让 hwndFocus 变 0）
 					}
 				}
 				catch (Exception ex)
@@ -688,7 +699,7 @@ finally
 			}
 		}
 
-		private static bool IsAnalyzeOver()
+		public static bool IsAnalyzeOver()
 		{
 			return AnalyzedIndexAndThumbnailFilePathDictionary.Count == PptOperator.Instance.SlidesCount;
 		}
