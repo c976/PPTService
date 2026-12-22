@@ -1619,58 +1619,6 @@ namespace PPTServiceUltra
 			QrGrid.Visibility = Visibility.Collapsed;
 		}
 
-		// ===== 诊断：真实键盘焦点 HWND（测完删除）=====
-		[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-		private struct KpGuiThreadInfo
-		{
-			public int cbSize;
-			public int flags;
-			public IntPtr hwndActive;
-			public IntPtr hwndFocus;
-			public IntPtr hwndCapture;
-			public IntPtr hwndMenuOwner;
-			public IntPtr hwndMoveSize;
-			public IntPtr hwndCaret;
-			public System.Drawing.Rectangle rcCaret;
-		}
-		[System.Runtime.InteropServices.DllImport("user32.dll")]
-		private static extern bool GetGUIThreadInfo(uint idThread, ref KpGuiThreadInfo lpgui);
-		private static string KpFocusInfo()
-		{
-			try
-			{
-				IntPtr fg = WindowsApi.GetForegroundWindow();
-				uint fgPid = 0;
-				uint fgThread = GetWindowThreadProcessId(fg, out fgPid);
-				KpGuiThreadInfo gi = new KpGuiThreadInfo();
-				gi.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(KpGuiThreadInfo));
-				if (!GetGUIThreadInfo(fgThread, ref gi)) return "GetGUIThreadInfo-failed fgThread=" + fgThread;
-				IntPtr show = PptOperator.Instance.SlideShowWindowIntPtr;
-				uint focusPid = 0;
-				GetWindowThreadProcessId(gi.hwndFocus, out focusPid);
-				string proc = "";
-				try { proc = Process.GetProcessById((int)focusPid).ProcessName; } catch { }
-				return "fgPid=" + fgPid + " fgThread=" + fgThread + " hwndFocus=" + gi.hwndFocus + " focusPid=" + focusPid + " proc=" + proc + " show=" + show + " focusIsShow=" + (gi.hwndFocus == show);
-			}
-			catch (Exception ex) { return "err:" + ex.Message; }
-		}
-
-		[System.Runtime.InteropServices.DllImport("user32.dll")]
-		private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-		// 返回真实键盘焦点窗口句柄（用于判断 PPT 是否失去焦点）
-		private static IntPtr KpGetFocusHwnd()
-		{
-			try
-			{
-				KpGuiThreadInfo gi = new KpGuiThreadInfo();
-				gi.cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(KpGuiThreadInfo));
-				if (!GetGUIThreadInfo(0, ref gi)) return new IntPtr(-1);
-				return gi.hwndFocus;
-			}
-			catch { return new IntPtr(-1); }
-		}
-
 		private const int KpHookKeyboardLl = 13;
 		private const int KpWmKeyDown = 0x0100;
 		private const int KpVkPrior = 0x21;
