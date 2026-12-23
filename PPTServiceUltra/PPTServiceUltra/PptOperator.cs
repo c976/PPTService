@@ -629,6 +629,14 @@ namespace PPTServiceUltra
 			_com.SetDebugSlideWindowHandle(hwnd);
 		}
 
+		public void ResetPageState()
+		{
+			_com.ResetPageState();
+			if (_comPlus != null) _comPlus.ResetPageState();
+			if (_rot != null) _rot.ResetPageState();
+			if (_winEvent != null) _winEvent.ResetPageState();
+		}
+
 		/// <summary>缩略图导出交给当前通道；返回 false 时调用方回退到原 Slide 列表路径。</summary>
 		public bool ExportThumbnail(int slideIndex, string filePath, int width, int height)
 		{

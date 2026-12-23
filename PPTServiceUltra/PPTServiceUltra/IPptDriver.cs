@@ -38,6 +38,8 @@ namespace PPTServiceUltra
 		void UpdatePointerColor();
 		void ResetPointerColor();
 		void SetDebugSlideWindowHandle(IntPtr hwnd);
+		/// <summary>结束放映时把所有页码/页数计数归 1，直到下一次 COM 检测重新赋值。</summary>
+		void ResetPageState();
 
 		/// <summary>
 		/// 把指定页导出为缩略图。让各通道用自己的 COM 对象后期绑定完成，

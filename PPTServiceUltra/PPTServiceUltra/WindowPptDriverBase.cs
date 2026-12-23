@@ -511,6 +511,12 @@ namespace PPTServiceUltra
 			_hwnd = hwnd;
 		}
 
+		public virtual void ResetPageState()
+		{
+			_slidesCount = 1;
+			_currentPage = 1;
+		}
+
 		/// <summary>
 		/// 缩略图导出。基类不支持（返回 false），由派生类用后期绑定实现。
 		/// </summary>

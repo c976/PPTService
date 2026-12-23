@@ -330,6 +330,12 @@ namespace PPTServiceUltra
 			SlideShowWindowIntPtr = hwnd;
 		}
 
+		public void ResetPageState()
+		{
+			_slidesCount = 1;
+			_debugPage = 1;
+		}
+
 		/// <summary>COM 通道缩略图导出：返回 false，沿用 PptAnalyzer 原有的强类型 Slide 路径。</summary>
 		public bool ExportThumbnail(int slideIndex, string filePath, int width, int height)
 		{

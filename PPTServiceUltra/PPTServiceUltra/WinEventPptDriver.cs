@@ -396,6 +396,12 @@ namespace PPTServiceUltra
 			return page > 0;
 		}
 
+		public override void ResetPageState()
+		{
+			base.ResetPageState();
+			_pageThisRound = 0;
+		}
+
 		private bool TryReadSlideInfoFromCom(IntPtr expectedHwnd, out int page, out int total)
 		{
 			page = 0;

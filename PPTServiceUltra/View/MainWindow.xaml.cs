@@ -76,6 +76,10 @@ namespace PPTServiceUltra
 
 		private static readonly int ReleaseTimerSpan = 6000;
 
+		// 字号所依据的总页数：页数从 COM 刷新后若变化，及时重算页码字体大小，
+		// 不必等下一场 ShowBegin（ShowBegin 时 SlidesCount 常仍是上一场旧值）。
+		private int _fontSizeSlidesCount = -1;
+
 		private readonly DispatcherTimer _releaseTimer;
 
 		// 工具栏收起 / 拉起状态：只影响中心工具栏，翻页按钮始终保留。
@@ -738,6 +742,13 @@ namespace PPTServiceUltra
 				// 之前整个方法在 _isAnalyzing=true 时直接 return，导致缩略图导出期间
 				// （页数多时要几秒）页码一直停在上一场，用户要手动点缩略图才更新。
 				int total = PptOperator.Instance.SlidesCount;
+				// 总页数从 COM 刷新（如 196 → 32）时及时重算页码字体大小：
+				// ShowBegin 时刻 SlidesCount 常仍是上一场旧值，等 COM 读到真实页数后
+				// 这里补一次，避免字号滞后到下一场放映才恢复。
+				if (total != _fontSizeSlidesCount)
+				{
+					AdjustFontSizeAndStyle();
+				}
 				if (!_isAnalyzing && total > 1 && SlideItems != null && SlideItems.Count < total)
 				{
 					InitListBoxItem();
@@ -961,6 +972,13 @@ namespace PPTServiceUltra
 				CancelSubscribeSelectionChangedEvent();
 				// 放映结束也回到展开态，下一场放映直接显示完整工具栏。
 				ResetToolbarCollapsedState();
+				// 结束放映：把内部所有页码/页数计数归 1（含总页数 SlidesCount），
+				// 并把页码显示重置为 1/1；直到下一次 COM 检测到真实页码/页数才重新赋值。
+				// 先归零驱动计数（SlidesCount=1），SetPageIndex(1) 才会显示 1/1。
+				PptOperator.Instance.ResetPageState();
+				_currentPageIndex = 1;
+				PptAnalyzer.CurrentShowPosition = 1;
+				SetPageIndex(1);
 					// 放映窗口即将销毁：先解除 Owner，避免系统连带销毁本窗口（下次放映还要复用）。
 					WindowStateHelper.DetachFromPpt(this);
 					if (ConfigHelper.Instance.IsNeedStart() || !IsTransparent)
@@ -1033,6 +1051,7 @@ namespace PPTServiceUltra
 			ViewHelper.RightBottomArea.RightSlideIndexTextBlock.FontSize = fontSize;
 			LeftSlideListBox.Style = Resources[key] as Style;
 			RightSlideListBox.Style = Resources[key] as Style;
+			_fontSizeSlidesCount = PptOperator.Instance.SlidesCount;
 		}
 
 		private void DoAfterAnalyzePpt()

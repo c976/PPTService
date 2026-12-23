@@ -1421,6 +1421,12 @@ namespace PPTServiceUltra
 			// 兼容调用通道不参与 /debug 模拟放映。
 		}
 
+		public void ResetPageState()
+		{
+			_slidesCount = 1;
+			_currentPage = 1;
+		}
+
 		/// <summary>
 		/// 用后期绑定从缓存的 Slides 集合取指定页并导出 JPG。ROT 对象无法转成
 		/// 早期绑定 Slide 接口，Export 必须直接对 COM 对象调用。

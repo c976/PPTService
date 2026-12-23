@@ -1016,6 +1016,12 @@ namespace PPTServiceUltra
 			_hwnd = hwnd;
 		}
 
+		public void ResetPageState()
+		{
+			_slidesCount = 1;
+			_currentPage = 1;
+		}
+
 		/// <summary>
 		/// 缩略图导出：走 Presentation.Slides 集合的**后期绑定** Export。
 		///
