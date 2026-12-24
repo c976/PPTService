@@ -361,6 +361,8 @@ namespace PPTServiceUltra
 					IsExiting = false;
 					Show();
 					Opacity = 1.0;
+					// 放映期解除本程序窗口的 IME 关联，防焦点落到批注窗口/工具栏时误触字母弹候选框。
+					ImeController.EnableForShow();
 				});
 			});
 
@@ -966,6 +968,8 @@ namespace PPTServiceUltra
 				{
 					return;
 				}
+				// 放映结束：还原本程序窗口原 IME 关联（已过假 ShowEnd / 过期 ShowEnd 守卫）。
+				ImeController.DisableAfterShow();
 				// 结束放映：立即退订缩略图切页事件。放映外的任何列表清空/重建
 				// 都不会触发 GotoSlide；下一场放映在 DoAfterAnalyzePpt 里重新订阅。
 				_slideListReady = false;
@@ -1427,6 +1431,9 @@ namespace PPTServiceUltra
 				// 指针在工具栏/设置界面上时 PPT 收不到移动消息，隐藏状态会一直保持；
 				// 放映期间只补一次 ShowCursor(true)，不改 PPT 全局设置。
 				CursorVisibilityHelper.EnsureVisible();
+				// 维持本程序窗口禁用 IME，防焦点落到批注窗口/工具栏时误触字母弹中文候选框；
+				// 每 tick 复检可补挂 ShowBegin 时尚未创建的批注窗口。
+				ImeController.EnsureDisabled();
 				// 缩略图按需解码：列表滚动后新进入可视区域的项在这里补解码。
 				// 之前是建列表时一次性解码全部页（几百页 = UI 线程堵几百毫秒到几秒，
 				// 表现为「打开页数多的 PPT，工具栏卡顿」）。

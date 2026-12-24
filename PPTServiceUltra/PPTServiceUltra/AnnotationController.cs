@@ -38,6 +38,12 @@ namespace PPTServiceUltra
 		/// <summary>独立透明批注窗口（用 WS_EX_TRANSPARENT 切换命中）。</summary>
 		private static PptAnnotationWindow _annotationWindow;
 
+		/// <summary>供 ImeController 动态获取批注窗口禁用 IME（不缓存窗口对象）。</summary>
+		internal static PptAnnotationWindow AnnotationWindow
+		{
+			get { return _annotationWindow; }
+		}
+
 		/// <summary>独立窗口模式总开关，与 AnnotationBoard.UseIndependentBoardWindow 保持一致。</summary>
 		public static readonly bool UseIndependentBoardWindow = AnnotationBoard.UseIndependentBoardWindow;
 		private static int _currentPageIndex = 1;

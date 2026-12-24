@@ -93,7 +93,18 @@ namespace PPTServiceUltra
 				DefaultExt = "png",
 				OverwritePrompt = true
 			};
-			if (saveFileDialog.ShowDialog() == true)
+			bool saved;
+			// 输入文件名等文本场景：临时恢复本程序窗口的 IME，关闭后重新禁用。
+			ImeController.EnterTyping();
+			try
+			{
+				saved = saveFileDialog.ShowDialog() == true;
+			}
+			finally
+			{
+				ImeController.LeaveTyping();
+			}
+			if (saved)
 			{
 				try
 				{

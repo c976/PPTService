@@ -90,6 +90,14 @@ namespace PPTServiceUltra
 		public bool AutoFadePageButtons { get; set; }
 
 		/// <summary>
+		/// 放映时禁用输入法：放映期用 WPF 原生 InputMethod.SetIsInputMethodEnabled 对本程序窗口
+		/// 禁用 IME，防止焦点落到批注窗口/工具栏时翻页笔偶发字母键触发中文输入法候选框卡住翻页；
+		/// 输入文本场景（保存框等）临时恢复、放映结束还原。不改动系统输入法与键盘布局，
+		/// 不依赖美式键盘、不需要全局钩子。true（默认）= 启用；false = 不改动。
+		/// </summary>
+		public bool DisableImeDuringShow { get; set; }
+
+		/// <summary>
 		/// 批注窗口层级兼容开关：
 		/// false（默认）= 批注窗口作为 PPT 放映窗口的 Owner 附属窗口，只在 PPT 之上、
 		/// 不进入全局置顶组（第三方窗口可正常盖住它、Win+Tab 随 PPT 分组）；
@@ -141,6 +149,7 @@ namespace PPTServiceUltra
 			ToolbarOpacity = DefaultToolbarOpacity;
 			LegacyTopmostWindow = false;
 			PptInvokeMode = InvokeModeAuto;
+			DisableImeDuringShow = true;
 		}
     }
 
@@ -249,6 +258,12 @@ namespace PPTServiceUltra
                     obj["ShowSettingsButton"] = true;
                     changed = true;
                 }
+                // 旧配置没有该键：放映时禁用输入法默认应启用。
+                if (obj.Property("DisableImeDuringShow") == null)
+                {
+                    obj["DisableImeDuringShow"] = true;
+                    changed = true;
+                }
                 // 老配置的按钮列表没有撤销/还原：按默认顺序插到「橡皮」之后，
                 // 已有的排序与显隐保持不变（用户自己排过序也不会被重置）。
                 JArray buttons = obj["ToolbarButtons"] as JArray;
@@ -325,7 +340,8 @@ namespace PPTServiceUltra
 			AutoFadePageButtons = true,
 			ToolbarOpacity = UserConfig.DefaultToolbarOpacity,
 			LegacyTopmostWindow = false,
-			PptInvokeMode = UserConfig.InvokeModeAuto
+			PptInvokeMode = UserConfig.InvokeModeAuto,
+			DisableImeDuringShow = true
 		};
         }
 
@@ -422,6 +438,8 @@ namespace PPTServiceUltra
                     }
                 }
             }
+            // 放映时禁用输入法开关：放映中改动即时生效。
+            ImeController.SetOptionEnabled(cfg.DisableImeDuringShow);
             ViewHelper.MainWindow?.ApplyPageTurningLayout();
             // 翻页按钮可能已处于淡化态：开关一改就立刻应用，不能等下次点击或下一场放映。
             if (_lastAutoFadeState != cfg.AutoFadePageButtons)

@@ -96,6 +96,8 @@
                       Foreground="{DynamicResource Theme.SettingsForeground}" />
             <CheckBox Name="ShowLoadingCheckBox" Content="显示加载进度条界面" Margin="2"
                       Foreground="{DynamicResource Theme.SettingsForeground}" />
+            <CheckBox Name="DisableImeDuringShowCheckBox" Content="放映时禁用输入法" Margin="2"
+                      Foreground="{DynamicResource Theme.SettingsForeground}" />
             <Grid Margin="2,6,2,2">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />

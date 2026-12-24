@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
+using System.Windows.Input;
 
 namespace PPTServiceUltra
 {
@@ -497,6 +498,148 @@ namespace PPTServiceUltra
 		internal static void FreePreparseData(IntPtr preparseData)
 		{
 			HidD_FreePreparsedData(preparseData);
+		}
+	}
+
+	/// <summary>
+	/// 放映期输入法门控：放映时把 UI 线程键盘布局切到英文（00000409），
+	/// 防止翻页笔偶发字母键触发中文输入法组合、弹出候选框卡住翻页；
+	/// 进入保存框等需要打字的场景时临时恢复用户原输入法，关闭后再切回英文；
+	/// 放映结束还原用户原布局。只作用于本进程 UI 线程，不改动系统全局输入法。
+	/// </summary>
+	public static class ImeController
+	{
+		// 放映期用 WPF 原生附加属性 InputMethod.SetIsInputMethodEnabled(element, false)
+		// 对本程序窗口禁用 IME：不碰系统键盘布局（避免 Win8+ 切布局把系统钉死在美式键盘）、
+		// 不碰 PPT/WPS 进程、不依赖美式键盘、不需要全局钩子或 HWND 枚举。
+		// 保存框等需要输入文本的场景通过 EnterTyping/LeaveTyping 临时恢复。
+		// 设置开关「放映时禁用输入法」，默认启用。
+		private static bool _optionEnabled = true;
+		private static bool _inShow;
+		private static bool _enabled;
+		private static int _typingDepth;
+		// 被禁用元素 -> 禁用前的本地值（UnsetValue 表示原本未显式设置，恢复时 ClearValue）
+		private static readonly Dictionary<DependencyObject, object> _savedLocalValues = new Dictionary<DependencyObject, object>();
+
+		/// <summary>本程序需要禁用 IME 的 WPF 窗口（工具栏 + 独立批注窗口）；动态获取，不缓存。</summary>
+		private static IEnumerable<DependencyObject> GetSelfElements()
+		{
+			MainWindow main = ViewHelper.MainWindow;
+			if (main != null)
+			{
+				yield return main;
+			}
+			PptAnnotationWindow board = AnnotationController.AnnotationWindow;
+			if (board != null)
+			{
+				yield return board;
+			}
+		}
+
+		private static void DisableSelf()
+		{
+			foreach (DependencyObject el in GetSelfElements())
+			{
+				if (_savedLocalValues.ContainsKey(el)) continue;
+				try
+				{
+					object local = el.ReadLocalValue(InputMethod.IsInputMethodEnabledProperty);
+					_savedLocalValues[el] = local;
+					InputMethod.SetIsInputMethodEnabled(el, false);
+				}
+				catch { }
+			}
+		}
+
+		private static void RestoreSelf()
+		{
+			try
+			{
+				foreach (KeyValuePair<DependencyObject, object> kv in _savedLocalValues)
+				{
+					try
+					{
+						if (kv.Value == DependencyProperty.UnsetValue)
+						{
+							kv.Key.ClearValue(InputMethod.IsInputMethodEnabledProperty);
+						}
+						else
+						{
+							kv.Key.SetValue(InputMethod.IsInputMethodEnabledProperty, kv.Value);
+						}
+					}
+					catch { }
+				}
+			}
+			catch { }
+			finally
+			{
+				_savedLocalValues.Clear();
+			}
+		}
+
+		/// <summary>放映中被 UpdateTimer 周期调用：补挂新创建的批注窗口（ShowBegin 时尚未创建）。</summary>
+		public static void EnsureDisabled()
+		{
+			if (!_enabled || _typingDepth > 0) return;
+			DisableSelf();
+		}
+
+		/// <summary>设置开关变更：放映中即时生效（关→恢复，开→禁用），支持反复切换。</summary>
+		public static void SetOptionEnabled(bool enabled)
+		{
+			_optionEnabled = enabled;
+			if (!_inShow) return;
+			if (!enabled && _enabled)
+			{
+				RestoreSelf();
+				_enabled = false;
+			}
+			else if (enabled && !_enabled)
+			{
+				_enabled = true;
+				DisableSelf();
+			}
+		}
+
+		/// <summary>放映开始：对本程序窗口禁用 IME（幂等，ShowBegin 可能触发两次）。</summary>
+		public static void EnableForShow()
+		{
+			_inShow = true;
+			if (!_optionEnabled || _enabled) return;
+			_enabled = true;
+			DisableSelf();
+		}
+
+		/// <summary>放映结束：恢复本程序窗口原 IME 状态。</summary>
+		public static void DisableAfterShow()
+		{
+			_inShow = false;
+			if (!_enabled) return;
+			RestoreSelf();
+			_enabled = false;
+		}
+
+		/// <summary>进入需输入文本的场景（保存框等）：临时恢复 IME；支持嵌套。</summary>
+		public static void EnterTyping()
+		{
+			if (!_enabled) return;
+			_typingDepth++;
+			if (_typingDepth == 1)
+			{
+				RestoreSelf();
+			}
+		}
+
+		/// <summary>离开输入文本场景：重新禁用 IME；与 EnterTyping 配对使用。</summary>
+		public static void LeaveTyping()
+		{
+			if (!_enabled || _typingDepth <= 0) return;
+			_typingDepth--;
+			if (_typingDepth == 0)
+			{
+				DisableSelf();
+			}
 		}
 	}
 }

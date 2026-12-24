@@ -335,6 +335,7 @@ namespace PPTServiceUltra
             ShowSettingsCheckBox.IsChecked = cfg.ShowSettingsButton;
             ShowCollapseButtonCheckBox.IsChecked = cfg.ShowCollapseButton;
             ShowLoadingCheckBox.IsChecked = cfg.ShowLoadingSpinner;
+            DisableImeDuringShowCheckBox.IsChecked = cfg.DisableImeDuringShow;
             EnableSelfAnnotationCheckBox.IsChecked = cfg.UseSelfAnnotation;
             AutoFadePageButtonsCheckBox.IsChecked = cfg.AutoFadePageButtons;
             // 开关文案是「批注窗口附着PPT放映窗口」：勾选=附着(LegacyTopmostWindow=false)，
@@ -550,6 +551,7 @@ namespace PPTServiceUltra
             cfg.ShowSettingsButton = ShowSettingsCheckBox.IsChecked == true;
             cfg.ShowCollapseButton = ShowCollapseButtonCheckBox.IsChecked == true;
             cfg.ShowLoadingSpinner = ShowLoadingCheckBox.IsChecked == true;
+            cfg.DisableImeDuringShow = DisableImeDuringShowCheckBox.IsChecked == true;
             cfg.UseSelfAnnotation = EnableSelfAnnotationCheckBox.IsChecked == true;
             cfg.AutoFadePageButtons = AutoFadePageButtonsCheckBox.IsChecked == true;
             // 勾选「附着PPT放映窗口」= 旧置顶开关关闭；取消勾选才启用全局置顶。
@@ -577,6 +579,7 @@ namespace PPTServiceUltra
                 ShowSettingsCheckBox.IsChecked = def.ShowSettingsButton;
                 ShowCollapseButtonCheckBox.IsChecked = def.ShowCollapseButton;
                 ShowLoadingCheckBox.IsChecked = def.ShowLoadingSpinner;
+                DisableImeDuringShowCheckBox.IsChecked = def.DisableImeDuringShow;
                 EnableSelfAnnotationCheckBox.IsChecked = def.UseSelfAnnotation;
                 AutoFadePageButtonsCheckBox.IsChecked = def.AutoFadePageButtons;
                 LegacyTopmostWindowCheckBox.IsChecked = !def.LegacyTopmostWindow;
@@ -606,7 +609,18 @@ namespace PPTServiceUltra
                 DefaultExt = "log",
                 FileName = "PPTServiceUltra-诊断信息-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log"
             };
-            if (dialog.ShowDialog() != true)
+            bool accepted;
+            // 输入文件名等文本场景：临时恢复本程序窗口的 IME，关闭后重新禁用。
+            ImeController.EnterTyping();
+            try
+            {
+                accepted = dialog.ShowDialog() == true;
+            }
+            finally
+            {
+                ImeController.LeaveTyping();
+            }
+            if (!accepted)
             {
                 return;
             }
