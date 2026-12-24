@@ -1,6 +1,6 @@
 # PPTServiceUltra
 
-基于 PPTServiceUltra 1.0.0.795 二次开发增强版本
+基于 PPTService 1.0.0.795 二次开发增强版本
 
 目标框架 Visual Studio 2015 .Net Framework 4.5
 
