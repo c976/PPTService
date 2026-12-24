@@ -106,7 +106,7 @@ namespace PPTServiceUltra
             string buildTimeText = buildTime.HasValue
                 ? buildTime.Value.ToString("yyyy-MM-dd HH:mm:ss")
                 : "未知";
-            VersionTextBlock.Text = "PPTServiceUltra 版本 " + GitVersionInfo.InformationalVersion +
+            VersionTextBlock.Text = "版本 " + GitVersionInfo.InformationalVersion +
                 " " + buildTimeText;
             // 窗口级捕获所有复选框与下拉框变更（含 DataTemplate 里的 CheckBox），
             // 一处接线即可覆盖全部设置项，改动即时保存并下发。
@@ -636,6 +636,20 @@ namespace PPTServiceUltra
                 MessageBox.Show("生成失败，请检查目标路径是否可写。",
                     "生成事件诊断信息", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
+        }
+
+        private void Hyperlink_RequestNavigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = e.Uri.AbsoluteUri,
+                    UseShellExecute = true
+                });
+            }
+            catch { }
+            e.Handled = true;
         }
 
         private void Close_Click(object sender, RoutedEventArgs e)

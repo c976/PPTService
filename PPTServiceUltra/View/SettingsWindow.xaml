@@ -27,12 +27,11 @@
 
         <DockPanel Grid.Row="0" LastChildFill="False" Margin="0,0,0,6">
           <TextBlock Text="设置" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" />
-          <TextBlock Name="VersionTextBlock" FontSize="12" Foreground="{DynamicResource Theme.SettingsMutedText}" DockPanel.Dock="Right" VerticalAlignment="Center" />
         </DockPanel>
 
         <GroupBox Grid.Row="1" Header="功能栏按钮（勾选显示，拖动或 ▲▼ 排序）" Margin="0,0,0,6"
                   Foreground="{DynamicResource Theme.SettingsForeground}">
-          <ListBox Name="ToolbarListBox" Height="126" Margin="4" BorderThickness="0" Background="Transparent"
+          <ListBox Name="ToolbarListBox" Height="76" Margin="4" BorderThickness="0" Background="Transparent"
                    ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.PanningMode="None"
                    AllowDrop="True"
                    PreviewMouseLeftButtonDown="ToolbarListBox_PreviewMouseLeftButtonDown"
@@ -171,11 +170,21 @@
           </Grid>
         </GroupBox>
 
-        <GroupBox Grid.Row="5" Header="诊断信息" Margin="0,0,0,6"
+        <GroupBox Grid.Row="5" Header="关于" Margin="0,0,0,6"
                   Foreground="{DynamicResource Theme.SettingsForeground}">
           <StackPanel Margin="4">
-            <Button Name="ExportEventsButton" Content="生成事件诊断信息" Width="160" Height="26"
-                    Margin="2,6,2,2" HorizontalAlignment="Left" Click="ExportEvents_Click" />
+            <DockPanel LastChildFill="False" Margin="2,6,2,2">
+              <TextBlock Text="PPTServiceUltra" VerticalAlignment="Center"
+                         Foreground="{DynamicResource Theme.SettingsForeground}" />
+              <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center">
+                <Hyperlink Click="ExportEvents_Click" Foreground="{DynamicResource Theme.SettingsForeground}">生成事件诊断信息</Hyperlink>
+              </TextBlock>
+            </DockPanel>
+            <TextBlock Name="VersionTextBlock" Foreground="{DynamicResource Theme.SettingsMutedText}" Margin="2,3,2,2" />
+            <TextBlock Margin="2,2,2,2">
+              <Hyperlink NavigateUri="https://github.com/c976/PPTService" RequestNavigate="Hyperlink_RequestNavigate"
+                         Foreground="{DynamicResource Theme.SettingsForeground}">https://github.com/c976/PPTService</Hyperlink>
+            </TextBlock>
           </StackPanel>
         </GroupBox>
 
