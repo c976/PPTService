@@ -144,9 +144,23 @@ namespace PPTServiceUltra
 
 		public void CleanInk()
 		{
+			Slide slide = InkBoard.CurrentSlide;
+			if (slide == null)
+			{
+				return;
+			}
+			// 与希沃白板5 OnClearBoard 一致：把清屏登记为一条 RemoveElementsOperation 入当前页
+			// 撤销栈，再真正删除；这样「撤销」能恢复本页被清掉的笔迹。
+			// 此前直接 RemoveAll<Ink>() 绕过撤销栈，清屏不可撤销且会让撤销栈与画布不一致。
 			// 完全限定：新增 PPTServiceUltra.Ink.Core 程序集后 PPTServiceUltra.Ink 成为命名空间，
 			// 简单名 Ink 会与之冲突（CS0118）。
-			InkBoard.CurrentSlide.RemoveAll<PPTServiceUltra.Paint.Inks.Ink>();
+			var list = slide.Elements.OfType<PPTServiceUltra.Paint.Inks.Ink>().ToList();
+			if (list.Count > 0)
+			{
+				CurrentPageUndoRedo.Insert(
+					new PPTServiceUltra.Paint.Framework.Operations.RemoveElementsOperation(slide, list));
+				slide.Remove(list);
+			}
 		}
 
 		/// <summary>当前页自己的撤销栈（按页独立，撤销不会误删别的页的笔迹）。</summary>
